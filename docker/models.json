@@ -1,0 +1,15 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "llamacpp": {
+      "baseUrl": "http://192.168.178.21:8080/v1",
+      "apiKey": "none",
+      "api": "openai-completions",
+      "models": [
+        {"id": "auto"},
+        {"id": "qwen4-35b-a3b"},
+        {"id": "qwen3.8-27b"}
+      ]
+    }
+  }
+}

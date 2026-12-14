@@ -1,0 +1,6 @@
+# Absolutely minimal agent: only message + read, without its own prompt
+# (uses the regular pi system prompt).
+Name: helper
+tools:
+  - read
+  - message

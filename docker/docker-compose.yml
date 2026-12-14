@@ -1,0 +1,32 @@
+# Own project name: the folder is called 'docker' and collided with another
+# Compose project of the same name (shared docker_default network).
+name: pi-mux-test
+
+services:
+  agent:
+    build:
+      context: .
+      args:
+        PI_VERSION: ${PI_VERSION:-latest}
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    image: pi-mux-test:local
+    hostname: pi-mux-test
+    init: true
+    stdin_open: true
+    tty: true
+    extra_hosts:
+      # Access to host services (e.g. local llamacpp) on Linux.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Project workspace (this is also where .mux/session.json lands).
+      - ./workspace:/workspace
+      # Extension sources live from the repo (pi -e / /reload picks them up).
+      - ../src:/opt/src
+      # Model configuration maintainable from the host.
+      - ./models.json:/home/dev/.pi/agent/models.json:ro
+      # Pi home (sessions, settings) made persistent.
+      - pi-home:/home/dev/.pi
+
+volumes:
+  pi-home:
