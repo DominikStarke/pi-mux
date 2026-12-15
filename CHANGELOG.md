@@ -41,6 +41,13 @@ Older history (swarm-v1 era, German) lived in the removed archive.
   double-inject. Reply note documents idempotency expectation.
 - Honest send responses: “delivered” vs. “queued (offline)”.
 
+### Added — telegram send tool
+- `telegram_send {text}`: posts to the configured Telegram chat
+  (`TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` in `~/.pi/agent/mux.env`).
+  Registers only when both are present (graceful, like `web_search`);
+  the token is never logged/returned. List the tool in an agent def to
+  enable it for that agent.
+
 ### Added — MCP servers in agent defs
 - Agent defs accept an `mcp:` list of server names; configs live in the
   per-machine companion `<cwd>/.mux/mcp.yaml` (gitignored, may hold secrets),

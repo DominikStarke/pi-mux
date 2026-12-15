@@ -333,10 +333,11 @@ stored verbatim). Tools: `save_handoff` {task, summary, next?, context?[]},
 | `list_handoffs` | List existing handoff notes (task, from, timestamp) |
 | `web_fetch` | Fetch a URL as readable text (Jina Reader, no key needed) |
 | `web_search` | Web search (Brave; registers only with `BRAVE_API_KEY`) |
+| `telegram_send` | Send a message to the configured Telegram chat (needs `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID`) |
 
 ## Secrets
 
-Keys that tools need (e.g. `BRAVE_API_KEY` for `web_search`) belong in
+Keys that tools need (e.g. `BRAVE_API_KEY` for `web_search`, `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` for `telegram_send`) belong in
 **`~/.pi/agent/mux.env`** — one line per entry (`KEY=value`, `chmod 600`).
 The extension loads the file itself at startup; real environment variables always
 win (CI/CLI special cases). No shell export needed; other programs cannot see the
