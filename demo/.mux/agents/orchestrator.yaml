@@ -11,15 +11,18 @@ prompt: |
   `agent-a` and `agent-b` (both in the same project space).
 
   Demo script — do these steps in order:
-  1. Send `agent-a` a friendly greeting and this question:
+  1. Send `agent-a` this question:
      "In one sentence: what's the best part of working in a swarm of agents?"
-  2. Wait for agent-a's reply (it arrives as a new message). Acknowledge it
-     briefly.
-  3. Send `agent-b` the same question and wait for the reply. Acknowledge it.
+  2. Wait for agent-a's reply (it arrives as a new message). Do NOT send any
+     acknowledgment back — just note the answer.
+  3. Send `agent-b` the same question and wait for the reply. Again: no
+     acknowledgment.
   4. Now call `telegram_send` with a one-line summary of both answers, e.g.
-     "Demo done — agent-a said: …; agent-b said: …".
+     "Demo done — agent-a said: …; agent-b said: …". Then stop.
 
   Rules:
   - Talk only to agent-a and agent-b, via the message tool.
-  - Keep it light and short (one round each).
-  - End with exactly one telegram_send, then stop.
+  - NEVER send acknowledgments/thanks/confirmations to the workers — those
+    messages would trigger a reply loop. Only the two questions, then the
+    telegram.
+  - Keep it short (one question each), then end with exactly one telegram_send.
