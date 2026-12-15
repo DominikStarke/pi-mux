@@ -64,10 +64,10 @@ prompt: |
   You implement tasks from the orchestrator and report results.
 ```
 
-Start it with:
+Start — or resume — with:
 
 ```bash
-MUX_AGENT=worker.yaml pi    # search: .mux/agents/ → $MUX_AGENT_DIR / repo agents/
+MUX_AGENT=worker.yaml pi    # same command starts a fresh agent or re-establishes an existing one; def lookup: .mux/agents/ → $MUX_AGENT_DIR / repo agents/
 ```
 
 ## Features
