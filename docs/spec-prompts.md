@@ -34,7 +34,7 @@ Order per entry `p`:
 ## Ownership
 - src/agent-def.ts (prompts parsing + resolvePromptPath)
 - src/index.ts (resources_discover extended with promptPaths)
-- src/test-message.mjs (PROMPTS section at the end)
+- test/test-message.mjs (PROMPTS section at the end)
 - NOT: message.ts, server.ts, status.ts, handoffs.ts
 
 ## Mandatory tests

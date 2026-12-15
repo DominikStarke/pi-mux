@@ -56,7 +56,7 @@ urgent priority, status files, channels, claims, handoffs.
   a shared test port causes flaky kills, hence always a dedicated port per run.
 - Container E2E: pi-mux-test:local with a FULL repo mount (a partial mount
   without agents/ makes the PATH repo-fallback check false-fail):
-  docker run --rm -v <repo>:/opt/mux-src -w /opt/mux-src/src pi-mux-test:local node test-message.mjs
+  docker run --rm -v <repo>:/opt/mux-src -w /opt/mux-src/test pi-mux-test:local node test-message.mjs
   (additionally set `-e MUX_TEST_PORT=<free port>` for parallel runs)
 - Merge order: A1 (server) first, then A3 (client) — the only conflict
   window was test-message.mjs (both add separate sections there).

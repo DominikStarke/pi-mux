@@ -76,7 +76,7 @@ B1 → B2 (or the other way around; the conflict window is only test-message.mjs
 ### Ownership (vertical slice, one worker)
 - src/server.ts (transparency), src/message.ts (tool schema, ingestFrame
   inliner as an exported pure function `expandContextRefs`),
-  src/test-message.mjs (B3 section at the end).
+  test/test-message.mjs (B3 section at the end).
 
 ### Semantics note
 Line numbers can shift — the snapshot timestamp makes that evident.

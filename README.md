@@ -117,7 +117,7 @@ containers in the same workspace share one server per `MUX_PORT`.
 | `handoffs.ts` | Handoff notes per task in `<cwd>/.mux/handoffs/<task>.md` (pure fs/path functions) |
 | `tools/web.ts` | Web tools (originally from the old swarm archive): `web_fetch` (Jina Reader, no key) + `web_search` (Brave, only with `BRAVE_API_KEY`) — for the planned researcher agent |
 | `secrets.ts` | Loads `~/.pi/agent/mux.env` (KEY=VALUE) into `process.env`; the real environment always wins |
-| `test-message.mjs` | Standalone smoke test: `node test-message.mjs` (Node ≥ 23.6); eigener Test-Server; Port via `MUX_TEST_PORT` |
+| `test/test-message.mjs` | Standalone smoke test (repo-root `test/`): `node test/test-message.mjs` (Node ≥ 23.6); eigener Test-Server; Port via `MUX_TEST_PORT` |
 
 ## Flow
 

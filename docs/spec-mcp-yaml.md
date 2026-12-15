@@ -45,7 +45,7 @@ Reads <cwd>/.mux/mcp.yaml (instead of .json). Glue (registerMcpServer) unchanged
 - src/mcp-yaml.ts (NEW: parseMcpYaml)
 - src/agent-def.ts (resolveMcpConfigs uses parseMcpYaml)
 - src/index.ts (reads .mcp.yaml)
-- src/test-message.mjs (MCP-YAML section at the end; replaces/adds to the json checks)
+- test/test-message.mjs (MCP-YAML section at the end; replaces/adds to the json checks)
 - NOT: message.ts, server.ts, status.ts, handoffs.ts
 
 ## Mandatory tests (parser correctness = the risky part, hence thorough)

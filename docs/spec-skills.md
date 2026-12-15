@@ -35,7 +35,7 @@ Order per entry `s`:
 ## Ownership
 - src/agent-def.ts (skills parsing + resolveSkillPath)
 - src/index.ts (resources_discover handler, agentDef.source pass-through)
-- src/test-message.mjs (SKILLS section at the end)
+- test/test-message.mjs (SKILLS section at the end)
 - NOT: message.ts, server.ts, status.ts, handoffs.ts
 
 ## Mandatory tests

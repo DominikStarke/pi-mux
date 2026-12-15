@@ -15,12 +15,12 @@ import {
   receiveLoop, stopReceiving, muxUrl, computeSpaceId,
   ingestFrame, postAck, muxMessageContent, stripMuxReplyNote, expandContextRefs,
   joinRooms, expandRoomTarget,
-} from "./message.ts";
-import { parseAgentDef, resolveAgentDefPath, loadAgentDef, resolveSkillPath, resolvePromptPath, resolveMcpConfigs } from "./agent-def.ts";
-import { parseMcpYaml } from "./mcp-yaml.ts";
-import { statusUpsert, statusSetTask, statusRemove, statusRead } from "./status.ts";
-import { saveHandoff, loadHandoff, listHandoffs, isValidTaskName, normalizeHandoffKeys } from "./handoffs.ts";
-import registerTelegramTools, { sendTelegramMessage } from "./tools/telegram.ts";
+} from "../src/message.ts";
+import { parseAgentDef, resolveAgentDefPath, loadAgentDef, resolveSkillPath, resolvePromptPath, resolveMcpConfigs } from "../src/agent-def.ts";
+import { parseMcpYaml } from "../src/mcp-yaml.ts";
+import { statusUpsert, statusSetTask, statusRemove, statusRead } from "../src/status.ts";
+import { saveHandoff, loadHandoff, listHandoffs, isValidTaskName, normalizeHandoffKeys } from "../src/handoffs.ts";
+import registerTelegramTools, { sendTelegramMessage } from "../src/tools/telegram.ts";
 
 const PORT = Number(process.env.MUX_TEST_PORT || 9617);
 process.env.MUX_PORT = String(PORT);
@@ -375,7 +375,7 @@ check("server keeps running after receiver stop", (await fetch(`${muxUrl()}/heal
 {
   const OB_PORT = 9619;
   const obDir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-outbox-"));
-  const serverTs = path.join(path.dirname(fileURLToPath(import.meta.url)), "server.ts");
+  const serverTs = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "server.ts");
   const srv = spawn(process.execPath, [serverTs], {
     env: { ...process.env, MUX_PORT: String(OB_PORT), MUX_OUTBOX_TTL_SEC: "1", MUX_OUTBOX_MAX: "5" },
     cwd: obDir,

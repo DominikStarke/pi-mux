@@ -35,7 +35,7 @@ Format like pi's mcp.json:
 ## Ownership
 - src/agent-def.ts (`mcp:` as a string list like tools/rooms/skills/prompts + empty check)
 - src/index.ts (resolveMcpConfigs import + registerMcpServer glue at session_start)
-- src/test-message.mjs (MCP section at the end)
+- test/test-message.mjs (MCP section at the end)
 - NOT: message.ts, server.ts, status.ts, handoffs.ts
 
 ## Mandatory tests
@@ -46,7 +46,7 @@ Format like pi's mcp.json:
 
 ## Testing
 Host: node test-message.mjs (MUX_TEST_PORT convention, default 9617 fresh).
-Container: docker run --rm -v <repo>:/opt/mux-src -w /opt/mux-src/src pi-mux-test:local node test-message.mjs
+Container: docker run --rm -v <repo>:/opt/mux-src -w /opt/mux-src/test pi-mux-test:local node test-message.mjs
 
 ## Out of scope
 context: (next iteration), versioned mcp.example template (if needed),

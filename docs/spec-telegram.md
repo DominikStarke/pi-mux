@@ -50,7 +50,7 @@ tools:
 ## Ownership
 - src/telegram.ts (tool + sendTelegramMessage core)
 - src/index.ts (one registration line)
-- src/test-message.mjs (TELEGRAM section at the end)
+- test/test-message.mjs (TELEGRAM section at the end)
 
 ## Tests (8 checks)
 - Gate: not registered without token / without chat-id / registered only when both

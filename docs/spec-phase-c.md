@@ -37,7 +37,7 @@ src/agent-def.ts (rooms parsing), src/index.ts (auto-join at session_start),
 src/message.ts (target expansion + room field + renderer),
 src/server.ts (ONLY the targets branch in handleMsg + route header —
 spec addendum after agent1's conflict query; C2 does not touch server.ts),
-src/test-message.mjs (C1 section at the end).
+test/test-message.mjs (C1 section at the end).
 
 ## C2: Handoffs (agent2)
 
@@ -57,7 +57,7 @@ src/test-message.mjs (C1 section at the end).
 ### Ownership (agent2)
 src/handoffs.ts (new), message.ts ONLY the tool registration block at the end
 of registerTalk (not ingestFrame/sendMsg/renderer — that is C1!),
-src/test-message.mjs (C2 section at the END), docs/spec-handoffs.md.
+test/test-message.mjs (C2 section at the END), docs/spec-handoffs.md.
 NOT: index.ts, agent-def.ts, server.ts.
 
 ## Merge order
