@@ -16,9 +16,9 @@ export default function (pi: ExtensionAPI) {
     name: "web_search",
     label: "Web Search",
     description:
-      "Search the web using the Brave Search API. Returns titles, URLs, and snippets for the top results. " +
+      "Search the web. Returns titles, URLs, and snippets for the top results. " +
       "Use this to find relevant web pages before fetching them with web_fetch.",
-    promptSnippet: "Search the web via Brave Search API",
+    promptSnippet: "Search the web",
     parameters: Type.Object({
       query: Type.String({ description: "Search query" }),
       count: Type.Optional(Type.Number({ description: "Number of results (1-20, default 5)" })),
@@ -58,9 +58,9 @@ export default function (pi: ExtensionAPI) {
     name: "web_fetch",
     label: "Web Fetch",
     description:
-      "Fetch and read a web page as clean Markdown text. Uses the Jina Reader service (r.jina.ai) which handles " +
-      "bot protection, JavaScript rendering, and returns structured Markdown. Use after web_search to read a specific page.",
-    promptSnippet: "Fetch a web page as Markdown via Jina Reader",
+      "Fetch and read a web page as clean Markdown text. Handles bot protection and JavaScript rendering, " +
+      "and returns structured Markdown. Use after web_search to read a specific page.",
+    promptSnippet: "Fetch a web page as Markdown",
     parameters: Type.Object({
       url: Type.String({ description: "The URL to fetch" }),
     }),
