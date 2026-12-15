@@ -33,15 +33,13 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 4. **Sending**: tool `message` (`target` = name, unique UUID prefix, `#room` for
    a room broadcast) → `POST /msg`. Additionally: `/mux` shows your
    own identity + connected peers.
-5. **Auto-resume**: `.mux/session.json` is the ONLY resume source. If pi is
-   started with `MUX_NAME=<name>` and the name is recorded in the registry, the
-   `sessionFile` stored there is loaded (`session_start`, reason `startup`, TUI
-   only — via `/mux-continue` → `ctx.switchSession`). If the name is unknown, the
-   agent is created fresh (new UUID, new session). Recognizing an agent from
-   foreign state (e.g. pi's transcript directory) is deliberately not done —
-   agents come into existence only through the registry. `pi.setSessionName(MUX_NAME)`
-   remains purely as a convenience (name in pi's status line/resume picker), but
-   it is NOT a resume mechanism.
+5. **Registry (identity only)**: `.mux/session.json` records one entry per
+   agent (`uuid, pid, name, startedAt`). Every start registers FRESH (new
+   UUID) — there is no auto-resume (deliberately removed: stale-tool risk on
+   switchSession). Recognizing an agent from foreign state (e.g. pi's
+   transcript directory) is deliberately not done — agents come into existence
+   only through the registry. `pi.setSessionName(MUX_NAME)` remains purely as a
+   convenience (name in pi's status line/resume picker).
 6. **Agent definitions** (`MUX_AGENT=<file>.yaml`): configure tools, prompt,
    model, and thinking level declaratively. Resolution: absolute path → otherwise
    search paths for relative names: `.mux/agents/<name>` (project-local, `.yaml`

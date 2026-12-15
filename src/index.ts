@@ -2,12 +2,10 @@
  * pi-mux Extension (Minimum).
  *
  * When a pi session starts (lifecycle hook session_start):
- *   1. Write a fresh UUID to <cwd>/.mux/session.json.
+ *   1. Write a fresh UUID to <cwd>/.mux/session.json (identity registry;
+ *      every start is fresh — no auto-resume).
  *   2. Bring the communication server up idempotently (src/server.ts, detached).
  *   3. Start SSE receiving: incoming messages are injected as pi messages.
- *   4. Auto-resume: if pi is started with MUX_NAME and there is a remembered
- *      last session for this name, it is loaded via the /mux-continue command
- *      (ctx.switchSession).
  *
  * Agents communicate via the "message" tool (src/message.ts).
  * Shutdown stops only this session's receiving — the server is shared and stays.
@@ -29,8 +27,6 @@ import {
   receiveLoop,
   stopReceiving,
   registerAgentStart,
-  attachSessionFile,
-  getAgent,
   computeSpaceId,
   joinRooms,
   muxUrl,
@@ -47,9 +43,6 @@ export default function (pi: ExtensionAPI) {
   // Source of the active definition (loadAgentDef().source) — needed for
   // skills resolution relative to the def file (Spec Skills).
   let agentDefSource: string | null = null;
-  // Resolved agent name (MUX_NAME env or name from the MUX_AGENT def) —
-  // set at session_start; /mux-continue needs the same name.
-  let resolvedAgentName = "";
 
   // Role prompt from MUX_AGENT: full replacement of the system prompt
   // (legacy semantics of the swarm defs — pure specialists without coding chrome).
@@ -91,27 +84,8 @@ export default function (pi: ExtensionAPI) {
     return box;
   });
 
-  // Auto-resume command: if pi remembered a last session at startup
-  // (MUX_NAME=…), session_start sends this command via sendUserMessage
-  // (expandPromptTemplates) — command handlers get the full
-  // ExtensionCommandContext incl. switchSession().
-  pi.registerCommand("mux-continue", {
-    description: "pi-mux: reload the last session for MUX_NAME (internal auto-resume path)",
-    handler: async (_args: string, ctx: any) => {
-      const name = process.env.MUX_NAME || resolvedAgentName;
-      const sm = ctx.sessionManager;
-      // The resume target comes EXCLUSIVELY from <cwd>/.mux/session.json — never
-      // from foreign state (rule: agents come into existence only via the registry).
-      const target = getAgent(process.cwd(), name)?.sessionFile ?? null;
-      if (!target || target === sm?.getSessionFile?.()) return; // nothing to do
-      // AFTER switchSession the ctx MUST NOT be touched anymore (stale);
-      // back-filling the session file is handled by the next session_start.
-      await ctx.switchSession(target);
-    },
-  });
-
   /** Apply MUX_AGENT: tools (unknown ignored), model, thinking level.
-   *  Idempotent — resume/reload call session_start again. */
+   *  Idempotent — /reload calls session_start again. */
   function applyAgentDef(def: AgentDef | null, ctx: any): void {
     if (!def) return;
     // Tools: activate only tools that actually exist; simply skip missing
@@ -149,26 +123,10 @@ export default function (pi: ExtensionAPI) {
     }
 
     const name = process.env.MUX_NAME || agentDef?.name || "";
-    resolvedAgentName = name;
 
-    // 1. Agent registry: ONLY source for resume. Existing entry →
-    //    the recorded session file is the resume target (no searching
-    //    elsewhere). Not present → the agent is created fresh (new UUID).
-    const prev = name ? getAgent(cwd, name) : null;
-    const resumeTarget = prev?.sessionFile ?? null;
-    const resuming =
-      event.reason === "startup" &&
-      ctx.mode === "tui" &&
-      Boolean(resumeTarget) &&
-      resumeTarget !== ctx.sessionManager.getSessionFile();
-
-    const rec = registerAgentStart(cwd, {
-      name,
-      // On resume the entry points to the old file; the throwaway transcript
-      // of the starting process is NOT recorded (a session_start with
-      // reason resume follows, which then appends the resumed file).
-      sessionFile: resuming ? resumeTarget : ctx.sessionManager.getSessionFile() ?? null,
-    });
+    // 1. Agent registry: identity (uuid/pid/name/startedAt). Every start is
+    //    registered fresh (no auto-resume — deliberate removal).
+    const rec = registerAgentStart(cwd, { name });
     session = { uuid: rec.uuid, name: name || `agent-${rec.uuid.slice(0, 8)}`, pid: rec.pid, cwd, startedAt: rec.startedAt, space: computeSpaceId(cwd), parent: agentDef?.parent };
     // Status-Präsenz (Spec Phase B): Eintrag idle anlegen.
     statusUpsert(cwd, session.name, {
@@ -213,16 +171,6 @@ export default function (pi: ExtensionAPI) {
     receiveLoop(pi, session, state).catch((e) =>
       process.stderr.write(`[mux] receiveLoop crashed: ${e?.message || e}\n`),
     );
-
-    // Trigger resume AFTERWARDS: the wake-up (/mux-continue) goes through the
-    // normal command processing and then swaps the session.
-    if (resuming) pi.sendUserMessage("/mux-continue", { expandPromptTemplates: true });
-    // After a resume (reason resume), confirm the reloaded file as
-    // the agent's resume target.
-    else if (event.reason !== "startup") {
-      const f = ctx.sessionManager.getSessionFile();
-      if (name && f) attachSessionFile(cwd, name, f);
-    }
   });
 
   // Busy tracking: messages that arrive during a run go into the pending

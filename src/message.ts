@@ -87,7 +87,6 @@ export type AgentRecord = {
   uuid: string;          // fresh UUID per pi process start
   pid: number;
   startedAt: string;
-  sessionFile: string | null; // last associated pi session file (resume target)
 };
 
 const ANON_KEY = "_unnamed"; // sessions without MUX_NAME: one shared placeholder entry
@@ -104,13 +103,13 @@ export function readAgentRegistry(cwd: string): Record<string, AgentRecord> {
     if (doc && typeof doc.agents === "object" && doc.agents) {
       const out: Record<string, AgentRecord> = {};
       for (const [k, v] of Object.entries<any>(doc.agents)) {
-        if (v && typeof v.uuid === "string") out[k] = { uuid: v.uuid, pid: Number(v.pid) || 0, startedAt: String(v.startedAt || ""), sessionFile: typeof v.sessionFile === "string" ? v.sessionFile : null };
+        if (v && typeof v.uuid === "string") out[k] = { uuid: v.uuid, pid: Number(v.pid) || 0, startedAt: String(v.startedAt || "") };
       }
       return out;
     }
     if (doc && typeof doc.uuid === "string" && typeof doc.name === "string") {
       // Old-format migration (before the map was introduced): flat single session.
-      return { [doc.name]: { uuid: doc.uuid, pid: Number(doc.pid) || 0, startedAt: String(doc.startedAt || ""), sessionFile: null } };
+      return { [doc.name]: { uuid: doc.uuid, pid: Number(doc.pid) || 0, startedAt: String(doc.startedAt || "") } };
     }
     return {};
   } catch { return {}; }
@@ -122,20 +121,17 @@ export function getAgent(cwd: string, name: string): AgentRecord | null {
 }
 
 /**
- * Register a process start: fresh UUID, current pid — and associate the
- * session file only if NO resume is planned (on resume the entry deliberately
- * points to the old, to-be-reloaded file; the throwaway transcript of the
- * starting process is not recorded).
+ * Register a process start: fresh UUID, current pid, name — identity only
+ * (no session-file association; auto-resume was removed deliberately).
  * Read-merge-write with atomic rename; parallel starts may overwrite each
  * other last-write-wins — the minimum tolerates that (window ~µs).
  */
-export function registerAgentStart(cwd: string, opts: { name?: string; sessionFile?: string | null }): AgentRecord {
+export function registerAgentStart(cwd: string, opts: { name?: string }): AgentRecord {
   const name = opts.name || ANON_KEY;
   const rec: AgentRecord = {
     uuid: randomUUID(),
     pid: process.pid,
     startedAt: new Date().toISOString(),
-    sessionFile: opts.sessionFile !== undefined ? opts.sessionFile : null,
   };
   const reg = readAgentRegistry(cwd); // read fresh (parallel-start window minimal)
   reg[name] = rec;
@@ -148,17 +144,6 @@ export function registerAgentStart(cwd: string, opts: { name?: string; sessionFi
   return rec;
 }
 
-/** Back-fill the session file of an already registered agent (resume ran:
- *  the reloaded file is now the current one). */
-export function attachSessionFile(cwd: string, name: string, sessionFile: string): void {
-  const reg = readAgentRegistry(cwd);
-  if (!reg[name]) return; // never registered → do nothing
-  reg[name].sessionFile = sessionFile;
-  const file = registryFile(cwd);
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ agents: reg }, null, 2) + "\n");
-  fs.renameSync(tmp, file);
-}
 
 // ─── Rooms (Phase C1):Membership-Dateien + Ziel-Expansion ───────────────────
 // Membership DAUERHAFT in <cwd>/.mux/rooms/<name>.json = { members: [...] }.
