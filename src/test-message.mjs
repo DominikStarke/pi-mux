@@ -20,7 +20,7 @@ import { parseAgentDef, resolveAgentDefPath, loadAgentDef, resolveSkillPath, res
 import { parseMcpYaml } from "./mcp-yaml.ts";
 import { statusUpsert, statusSetTask, statusRemove, statusRead } from "./status.ts";
 import { saveHandoff, loadHandoff, listHandoffs, isValidTaskName, normalizeHandoffKeys } from "./handoffs.ts";
-import registerTelegramTools, { sendTelegramMessage } from "./telegram.ts";
+import registerTelegramTools, { sendTelegramMessage } from "./tools/telegram.ts";
 
 const PORT = Number(process.env.MUX_TEST_PORT || 9617);
 process.env.MUX_PORT = String(PORT);

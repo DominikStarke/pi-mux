@@ -21,7 +21,7 @@ import { loadAgentDef, resolveAgentDefPath, resolveSkillPath, resolvePromptPath,
 import { loadMuxSecrets } from "./secrets.ts";
 import { statusUpsert, statusRemove } from "./status.ts";
 import registerWebTools from "./tools/web.ts";
-import registerTelegramTools from "./telegram.ts";
+import registerTelegramTools from "./tools/telegram.ts";
 import { stripMuxReplyNote } from "./message.ts";
 import {
   ensureServer,
@@ -71,7 +71,7 @@ export default function (pi: ExtensionAPI) {
   // with BRAVE_API_KEY. Anyone without it simply does not see it (agent defs
   // filter via the tools: list).
   registerWebTools(pi);
-  // Telegram tool (src/telegram.ts): registers only with TELEGRAM_BOT_TOKEN +
+  // Telegram tool (src/tools/telegram.ts): registers only with TELEGRAM_BOT_TOKEN +
   // TELEGRAM_CHAT_ID in the environment (same graceful pattern as web_search).
   registerTelegramTools(pi, Type);
 
