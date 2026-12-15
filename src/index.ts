@@ -119,9 +119,6 @@ export default function (pi: ExtensionAPI) {
     if (def.tools?.length) {
       const known = new Set(pi.getAllTools().map((t: any) => t.name));
       const wanted = def.tools.filter((t) => known.has(t));
-      // Debug: log why tools might be filtered out
-      try { require("node:fs").appendFileSync("/tmp/mux-telegram-debug.log",
-        JSON.stringify({ ts: new Date().toISOString(), pid: process.pid, step: "applyAgentDef", known_has_telegram: known.has("telegram_send"), wanted_count: wanted.length, known_count: known.size }) + "\n"); } catch {}
       if (wanted.length) pi.setActiveTools(wanted);
     }
     // Thinking level: only valid values.
