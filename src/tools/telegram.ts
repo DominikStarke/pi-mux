@@ -43,7 +43,7 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     name: "telegram_send",
     label: "Telegram Send",
     description:
-      "Send a message to the configured Telegram chat. Requires TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID in mux.env.",
+      "Send a message to the configured Telegram chat.",
     promptSnippet: "Send a message to the configured Telegram chat",
     parameters: Type?.Object({
       text: Type.String({ description: "The message text to send" }),

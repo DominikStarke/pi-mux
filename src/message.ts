@@ -506,7 +506,7 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
       "Asynchronous: the reply arrives later as a new incoming message; do not wait or poll for it. " +
       "urgent=false sends non-urgent: the recipient receives it as a follow-up ('when free') instead of interrupting. " +
       "context: attach file excerpts (relative paths, optional ':start-end' line range) the recipient receives inline. " +
-      "'#room' targets expand locally to all room members (membership: .mux/rooms/<name>.json).",
+      "'#room' targets expand locally to all room members.",
     promptSnippet: "Message another pi-mux agent; replies arrive later as new messages",
     promptGuidelines: [
       "Use the message tool to communicate with other pi-mux agents; they cannot see your conversation.",
@@ -621,10 +621,10 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
     name: "save_handoff",
     label: "Save Handoff",
     description:
-      "Write a handoff note as Markdown to <cwd>/.mux/handoffs/<task>.md " +
+      "Write a handoff note as Markdown " +
       "(sections Summary / Next / Open-Points / Context). Overwrites an " +
       "existing handoff for the same task (fresh ts). context = file references " +
-      "(B3-style 'pfad:zeilen') stored verbatim under ## Context.",
+      "(like 'src/server.ts:63-70') stored verbatim under ## Context.",
     promptSnippet: "Write a task handoff note for other agents to pick up",
     promptGuidelines: [
       "Before handing a task over (or when it is interrupted), call save_handoff with a self-contained summary, next steps, and open points — the successor loads it via load_handoff.",
@@ -633,7 +633,7 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
       task: Type.String({ description: "Task name used as file name (letters/digits . _ - : , no slashes or '..')" }),
       summary: Type.String({ description: "What was done / current state — self-contained" }),
       next: Type.Optional(Type.String({ description: "Suggested next steps for the successor" })),
-      context: Type.Optional(Type.Array(Type.String(), { description: "Context references ('pfad:zeilen'), stored verbatim under ## Context" })),
+      context: Type.Optional(Type.Array(Type.String(), { description: "Context references (like 'src/server.ts:63-70'), stored verbatim under ## Context" })),
     }),
     async execute(_id: string, input: any) {
       const s = getSession();
@@ -655,7 +655,7 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
   pi.registerTool({
     name: "load_handoff",
     label: "Load Handoff",
-    description: "Return the Markdown content of a handoff note (.mux/handoffs/<task>.md) — the successor's starting point for a task.",
+    description: "Return the Markdown content of a handoff note — the successor's starting point for a task.",
     promptSnippet: "Load a task handoff note",
     promptGuidelines: [
       "Use list_handoffs to see what handoffs exist, then load_handoff to read the one for your task.",
@@ -677,7 +677,7 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
   pi.registerTool({
     name: "list_handoffs",
     label: "List Handoffs",
-    description: "List existing handoff notes (.mux/handoffs/) as a task+from+ts table, oldest first.",
+    description: "List existing handoff notes as a task+from+ts table, oldest first.",
     promptSnippet: "List available task handoff notes",
     promptGuidelines: [
       "Use list_handoffs before starting assigned work to check whether a handoff note exists for the task.",
