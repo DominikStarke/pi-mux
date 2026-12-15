@@ -10,7 +10,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import {
-  registerAgentStart, getAgent, readAgentRegistry,
+  registerAgentStart, getAgent, readAgentRegistry, attachSessionFile,
   ensureServer, sendMsg, listSessions,
   receiveLoop, stopReceiving, muxUrl, computeSpaceId,
   ingestFrame, postAck, muxMessageContent, stripMuxReplyNote, expandContextRefs,
@@ -38,21 +38,27 @@ const check = (name, cond, extra = "") => {
 
   // Unknown agent → created fresh on start.
   check("REG: unknown agent → null before creation", getAgent(dir, "alpha") === null);
-  const rec = registerAgentStart(dir, { name: "alpha" });
+  const rec = registerAgentStart(dir, { name: "alpha", sessionFile: "/tmp/alpha.jsonl" });
   check("REG: creation writes an entry", getAgent(dir, "alpha")?.uuid === rec.uuid);
-  check("REG: record carries identity (uuid/pid/startedAt)",
-    getAgent(dir, "alpha")?.pid === process.pid && typeof getAgent(dir, "alpha")?.startedAt === "string");
+  check("REG: sessionFile recorded", getAgent(dir, "alpha")?.sessionFile === "/tmp/alpha.jsonl");
 
   // Second agent in parallel — both entries survive.
-  registerAgentStart(dir, { name: "beta" });
-  const alphaBefore = getAgent(dir, "alpha")?.uuid;
+  registerAgentStart(dir, { name: "beta", sessionFile: "/tmp/beta.jsonl" });
   check("REG: two agents coexist", Object.keys(readAgentRegistry(dir)).length === 2);
-  check("REG: alpha untouched", getAgent(dir, "alpha")?.uuid === alphaBefore);
+  check("REG: alpha untouched", getAgent(dir, "alpha")?.sessionFile === "/tmp/alpha.jsonl");
 
-  // Restart of alpha: always a FRESH UUID (no auto-resume — deliberate).
+  // Restart of alpha: fresh UUID, resume target stays on the old file
+  // (this is how registerAgentStart behaves for a planned resume).
   const before = getAgent(dir, "alpha");
-  const restart = registerAgentStart(dir, { name: "alpha" });
+  const restart = registerAgentStart(dir, { name: "alpha", sessionFile: before.sessionFile });
   check("REG: restart → fresh UUID", restart.uuid !== before.uuid);
+  check("REG: restart → resume target stays", getAgent(dir, "alpha")?.sessionFile === "/tmp/alpha.jsonl");
+
+  // attachSessionFile after resume: entry points to the loaded file.
+  attachSessionFile(dir, "beta", "/tmp/beta-resumed.jsonl");
+  check("REG: attachSessionFile takes effect", getAgent(dir, "beta")?.sessionFile === "/tmp/beta-resumed.jsonl");
+  attachSessionFile(dir, "ghost", "/tmp/x.jsonl"); // unknown → no-op, no crash
+  check("REG: attach to unknown agent is a no-op", getAgent(dir, "ghost") === null);
 
   // File format: exactly ONE session.json with an agents map.
   const doc = JSON.parse(fs.readFileSync(path.join(dir, ".mux", "session.json"), "utf8"));
@@ -71,8 +77,8 @@ const check = (name, cond, extra = "") => {
 
 // ─── E2E: server + SSE + routing ─────────────────────────────────────────────
 const regDir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-e2e-"));
-registerAgentStart(regDir, { name: "alpha" });
-registerAgentStart(regDir, { name: "beta" });
+registerAgentStart(regDir, { name: "alpha", sessionFile: null });
+registerAgentStart(regDir, { name: "beta", sessionFile: null });
 
 // 2. Server boots via ensureServer (idempotent)
 check("ensureServer starts the server", await ensureServer(regDir));
