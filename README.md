@@ -113,6 +113,11 @@ not exist):
 | `web_search` | Web search (Brave) | [docs/web-search-setup.md](docs/web-search-setup.md) |
 | `telegram_send` | Send a message to the configured Telegram chat | [docs/telegram-setup.md](docs/telegram-setup.md) |
 
+> **Note on `web_fetch`:** it does not call the target site directly — it routes
+> the URL through the **Jina Reader** service (`r.jina.ai`), which handles bot
+> protection and JavaScript rendering and returns the page as clean Markdown.
+> No key needed; the page content is read by Jina, not by pi.
+
 ## Secrets
 
 Keys that tools need (e.g. `BRAVE_API_KEY` for `web_search`,
