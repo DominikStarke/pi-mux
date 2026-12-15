@@ -138,3 +138,7 @@ chat id), see [docs/telegram-setup.md](docs/telegram-setup.md).
 - [docs/container.md](docs/container.md) — running pi in the test container
 - `docs/spec-*.md` — per-feature specs (delivery, rooms, handoffs, skills,
   prompts, mcp, …)
+
+## License
+
+[MIT](LICENSE) © DominikStarke
