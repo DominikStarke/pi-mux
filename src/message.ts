@@ -553,8 +553,8 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
         const queued = Array.isArray(data?.delivered) && data.delivered.length === 0 && data?.queued;
         return {
           content: [{ type: "text", text: queued
-            ? `${input.target} is offline — message queued (delivered on reconnect). Receipt only — no reply or further action needed; end your turn.`
-            : `Delivered to ${input.target}. Receipt only — no reply or further action needed; end your turn now. Do NOT send another message in response to this receipt.` }],
+            ? `${input.target} is offline — message queued (delivered on reconnect).`
+            : `Message sent to ${input.target}.` }],
           details: data,
         };
       } catch (e: any) {
