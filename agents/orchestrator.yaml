@@ -13,6 +13,7 @@ tools:
   - save_handoff
   - load_handoff
   - list_handoffs
+  - telegram_send
 prompt: |
   # Role: orchestrator
 
