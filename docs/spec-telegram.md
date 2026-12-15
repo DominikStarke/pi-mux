@@ -6,6 +6,8 @@ scope. Per-agent like the web tools: registered only when configured, and
 filtered through the agent def's `tools:` list.
 
 ## Config (secrets, ~/.pi/agent/mux.env)
+
+Setup walkthrough: [docs/telegram-setup.md](telegram-setup.md).
 ```
 TELEGRAM_BOT_TOKEN=<bot token from @BotFather>
 TELEGRAM_CHAT_ID=<target chat id>

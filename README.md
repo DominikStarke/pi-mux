@@ -333,7 +333,7 @@ stored verbatim). Tools: `save_handoff` {task, summary, next?, context?[]},
 | `list_handoffs` | List existing handoff notes (task, from, timestamp) |
 | `web_fetch` | Fetch a URL as readable text (Jina Reader, no key needed) |
 | `web_search` | Web search (Brave; registers only with `BRAVE_API_KEY`) |
-| `telegram_send` | Send a message to the configured Telegram chat (needs `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID`) |
+| `telegram_send` | Send a message to the configured Telegram chat (needs `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID`; see [telegram setup](../docs/telegram-setup.md)) |
 
 ## Secrets
 
@@ -342,7 +342,7 @@ Keys that tools need (e.g. `BRAVE_API_KEY` for `web_search`, `TELEGRAM_BOT_TOKEN
 The extension loads the file itself at startup; real environment variables always
 win (CI/CLI special cases). No shell export needed; other programs cannot see the
 key. If the file or the key is missing, the affected tool simply does not register
-(`web_fetch` works regardless).
+(`web_fetch` works regardless). For the Telegram bot setup (BotFather → token → chat id), see [docs/telegram-setup.md](../docs/telegram-setup.md).
 
 ## Server routes
 
