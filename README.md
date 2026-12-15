@@ -1,6 +1,6 @@
 # pi-mux
 
-pi-mux is a communication layer for pi: it lets multiple pi instances discover
+pi-mux is a communication layer for [pi](https://github.com/earendil-works/pi): it lets multiple pi instances discover
 each other, take on declared roles (orchestrator, worker, translator, …), and
 delegate tasks by message. Everything is file-based and dependency-free — a
 registry per project, one small server, and YAML agent definitions.
