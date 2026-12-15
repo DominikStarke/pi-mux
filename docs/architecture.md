@@ -36,7 +36,8 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 5. **Auto-resume**: `.mux/session.json` is the ONLY resume source. If pi is
    started with `MUX_NAME=<name>` and the name is recorded in the registry, the
    `sessionFile` stored there is loaded (`session_start`, reason `startup`, TUI
-   only — via `/mux-continue` → `ctx.switchSession`). If the name is unknown, the
+   only — an internal, just-in-time registered command (`mux-continue`, NOT a
+   user-facing slash command, never in autocomplete) hands off to `ctx.switchSession`). If the name is unknown, the
    agent is created fresh (new UUID, new session). Recognizing an agent from
    foreign state (e.g. pi's transcript directory) is deliberately not done —
    agents come into existence only through the registry. `pi.setSessionName(MUX_NAME)`

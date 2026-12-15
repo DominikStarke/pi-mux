@@ -91,24 +91,27 @@ export default function (pi: ExtensionAPI) {
     return box;
   });
 
-  // Auto-resume command: if pi remembered a last session at startup
-  // (MUX_NAME=…), session_start sends this command via sendUserMessage
-  // (expandPromptTemplates) — command handlers get the full
-  // ExtensionCommandContext incl. switchSession().
-  pi.registerCommand("mux-continue", {
-    description: "pi-mux: reload the last session for MUX_NAME (internal auto-resume path)",
-    handler: async (_args: string, ctx: any) => {
-      const name = process.env.MUX_NAME || resolvedAgentName;
-      const sm = ctx.sessionManager;
-      // The resume target comes EXCLUSIVELY from <cwd>/.mux/session.json — never
-      // from foreign state (rule: agents come into existence only via the registry).
-      const target = getAgent(process.cwd(), name)?.sessionFile ?? null;
-      if (!target || target === sm?.getSessionFile?.()) return; // nothing to do
-      // AFTER switchSession the ctx MUST NOT be touched anymore (stale);
-      // back-filling the session file is handled by the next session_start.
-      await ctx.switchSession(target);
-    },
-  });
+  // Internal auto-resume path: switchSession() only exists on an
+  // ExtensionCommandContext, i.e. inside a command handler — so the resume goes
+  // through a command. It is registered JUST-IN-TIME (only while a resume is
+  // actually pending) and is NOT a user-facing slash command: it must never
+  // show up in the pi slash autocomplete.
+  function registerResumeCommand(): void {
+    pi.registerCommand("mux-continue", {
+      description: "pi-mux: internal auto-resume path (not meant to be typed)",
+      handler: async (_args: string, ctx: any) => {
+        const name = process.env.MUX_NAME || resolvedAgentName;
+        const sm = ctx.sessionManager;
+        // The resume target comes EXCLUSIVELY from <cwd>/.mux/session.json — never
+        // from foreign state (rule: agents come into existence only via the registry).
+        const target = getAgent(process.cwd(), name)?.sessionFile ?? null;
+        if (!target || target === sm?.getSessionFile?.()) return; // nothing to do
+        // AFTER switchSession the ctx MUST NOT be touched anymore (stale);
+        // back-filling the session file is handled by the next session_start.
+        await ctx.switchSession(target);
+      },
+    });
+  }
 
   /** Apply MUX_AGENT: tools (unknown ignored), model, thinking level.
    *  Idempotent — resume/reload call session_start again. */
@@ -215,8 +218,13 @@ export default function (pi: ExtensionAPI) {
     );
 
     // Trigger resume AFTERWARDS: the wake-up (/mux-continue) goes through the
-    // normal command processing and then swaps the session.
-    if (resuming) pi.sendUserMessage("/mux-continue", { expandPromptTemplates: true });
+    // normal command processing and then swaps the session. Register the
+    // internal command only for this instant — after the switch the extension
+    // is reloaded and the command is gone again.
+    if (resuming) {
+      registerResumeCommand();
+      pi.sendUserMessage("/mux-continue", { expandPromptTemplates: true });
+    }
     // After a resume (reason resume), confirm the reloaded file as
     // the agent's resume target.
     else if (event.reason !== "startup") {
