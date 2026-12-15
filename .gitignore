@@ -7,3 +7,8 @@ docker/workspace/*
 # Agent-Arbeits-Worktrees (regel: alle agents arbeiten in .tree/worktree_xxx)
 .tree/
 
+
+# demo/.mux/agents holds COMMITTED example agent defs (not runtime state)
+!demo/.mux/
+!demo/.mux/agents/
+!demo/.mux/agents/*.yaml
