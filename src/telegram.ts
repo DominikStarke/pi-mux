@@ -37,6 +37,9 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
   // BRAVE_API_KEY in tools/web.ts.
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
+  // Debug: log why the gate fired (token/chatId presence) — remove after debug
+  try { require("node:fs").appendFileSync("/tmp/mux-telegram-debug.log",
+    JSON.stringify({ ts: new Date().toISOString(), pid: process.pid, token: !!token, chatId: !!chatId, tokenLen: (token||"").length }) + "\n"); } catch {}
   if (!token || !chatId) return; // graceful: without config the tool simply does not exist
 
   pi.registerTool({
