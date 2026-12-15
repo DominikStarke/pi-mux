@@ -20,6 +20,7 @@ import { parseAgentDef, resolveAgentDefPath, loadAgentDef, resolveSkillPath, res
 import { parseMcpYaml } from "./mcp-yaml.ts";
 import { statusUpsert, statusSetTask, statusRemove, statusRead } from "./status.ts";
 import { saveHandoff, loadHandoff, listHandoffs, isValidTaskName, normalizeHandoffKeys } from "./handoffs.ts";
+import registerTelegramTools, { sendTelegramMessage } from "./telegram.ts";
 
 const PORT = Number(process.env.MUX_TEST_PORT || 9617);
 process.env.MUX_PORT = String(PORT);
@@ -1059,6 +1060,81 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   const listAtKey = parseMcpYaml("mcpServers:\n  s:\n    args:\n    - a\n    - b\n");
   check("YAML: Block-Liste auf Key-Ebene (args bei s)", Array.isArray(listAtKey.mcpServers?.s?.args) && listAtKey.mcpServers.s.args[1] === "b",
     JSON.stringify(listAtKey));
+}
+
+// ─── Unit: telegram_send (Registrierungs-Gate + Send-Struktur) ────────────────
+{
+  // Minimaler TypeBox-Stub für die Registrierungs-Anatomy (telegram.ts
+  // nutzt Type?.Object / Type.String — kein echtes typebox nötig).
+  const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
+  const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
+  const T = "SECRETTOKEN42";
+  const savedEnv = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID };
+
+  // 1. Ohne Token/Chat-ID → Tool wird NICHT registriert (graceful).
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  delete process.env.TELEGRAM_CHAT_ID;
+  const piNoCfg = mkPi();
+  registerTelegramTools(piNoCfg, TypeStub);
+  check("TELEGRAM: ohne Token/Chat-ID → nicht registriert", !piNoCfg.tools.telegram_send);
+
+  // 2. Nur Token (keine Chat-ID) → ebenfalls nicht registriert.
+  process.env.TELEGRAM_BOT_TOKEN = T;
+  const piHalfCfg = mkPi();
+  registerTelegramTools(piHalfCfg, TypeStub);
+  check("TELEGRAM: ohne Chat-ID → nicht registriert", !piHalfCfg.tools.telegram_send);
+
+  // 3. Beide gesetzt → registriert (Schema hat text-Parameter).
+  process.env.TELEGRAM_CHAT_ID = "-100123";
+  const piCfg = mkPi();
+  registerTelegramTools(piCfg, TypeStub);
+  check("TELEGRAM: mit Token+Chat-ID → registriert (Schema text)",
+    !!piCfg.tools.telegram_send && piCfg.tools.telegram_send.parameters?.text?.type === "string");
+
+  // 4. sendTelegramMessage — Call-Form (fetch gemockt): URL + Body + Timeout.
+  const realFetch = globalThis.fetch;
+  let seenUrl = "";
+  let seenBody = "";
+  let seenTimeoutMs = 0;
+  globalThis.fetch = async (url, opts) => {
+    seenUrl = String(url);
+    seenBody = String(opts?.body ?? "");
+    try { seenTimeoutMs = opts?.signal ? Number(opts.signal.__timeout ?? 0) : 0; } catch { seenTimeoutMs = 0; }
+    return { ok: true, json: async () => ({ ok: true, result: { message_id: 77 } }) };
+  };
+  const okRes = await sendTelegramMessage(T, "-100123", "hallo welt");
+  const bodyObj = JSON.parse(seenBody);
+  check("TELEGRAM: sendMessage-Call-Form (URL/Body)",
+    seenUrl === `https://api.telegram.org/bot${T}/sendMessage`
+    && bodyObj.chat_id === "-100123" && bodyObj.text === "hallo welt"
+    && okRes?.ok === true && okRes?.result?.message_id === 77);
+  seenTimeoutMs = 0;
+
+  // 5. API-Fehler → {ok:false} mit description; Token NICHT im Fehlerstring.
+  globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ ok: false, description: "Unauthorized" }) });
+  const errRes = await sendTelegramMessage(T, "-100123", "x");
+  check("TELEGRAM: API-Fehler → ok:false + description, kein Token-Leak",
+    errRes?.ok === false && /401/.test(errRes.error) && /Unauthorized/.test(errRes.error) && !errRes.error.includes(T));
+
+  // 6. Netzwerk-Fehler mit Token in der Message → redigiert.
+  globalThis.fetch = async () => { throw new Error(`connect ECONNREFUSED https://api.telegram.org/bot${T}/x`); };
+  const netRes = await sendTelegramMessage(T, "-100123", "x");
+  check("TELEGRAM: Fehler-Message redigiert Token", netRes?.ok === false && !String(netRes.error).includes(T) && /\[redacted\]/.test(netRes.error));
+
+  // 7. execute-Pfad über registriertes Tool: Erfolg → message_id in details.
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, result: { message_id: 5 } }) });
+  const okTool = await piCfg.tools.telegram_send.execute("t1", { text: "hi" });
+  check("TELEGRAM: execute Erfolg → details.message_id", okTool.details?.ok === true && okTool.details?.message_id === 5);
+  // 8. execute-Pfad Fehler → Fehlermeldung im content, kein Token.
+  globalThis.fetch = async () => ({ ok: false, status: 500, json: async () => ({ ok: false, description: "boom" }) });
+  const errTool = await piCfg.tools.telegram_send.execute("t2", { text: "hi" });
+  check("TELEGRAM: execute Fehler → content mit Meldung, kein Token",
+    /Telegram send failed/.test(errTool.content[0].text) && /boom/.test(errTool.content[0].text) && !errTool.content[0].text.includes(T));
+
+  // Restore
+  globalThis.fetch = realFetch;
+  if (savedEnv.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = savedEnv.token;
+  if (savedEnv.chat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = savedEnv.chat;
 }
 
 console.log(failures === 0 ? "\nALL TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
