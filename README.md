@@ -95,8 +95,7 @@ MUX_AGENT=worker.yaml pi    # search: .mux/agents/ → $MUX_AGENT_DIR / repo age
 | Tool | Purpose |
 |---|---|
 | `message` | Send to an agent (name/uuid prefix) or `#room` (room broadcast); options: `urgent`, `context` |
-| `list_agents` | Connected peers in your space (+ status presence: state, task, age) |
-| `set_status` | Set/clear your short status line (visible via `list_agents`) |
+| `list_agents` | Connected peers in your space (+ status presence: state, age) |
 | `save_handoff` | Write a handoff note (summary, next steps, context references) |
 | `load_handoff` | Read the handoff note for a task |
 | `list_handoffs` | List existing handoff notes (task, from, timestamp) |

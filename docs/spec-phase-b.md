@@ -12,9 +12,7 @@ Two work packages, parallel implementation, strict ownership separation.
       "uuid": "...", "pid": 123, "space": "sp-...", "parent": "orchestrator",
       "startedAt": "...",
       "state": "idle",            // idle | busy — automatic via agent_start/end
-      "since": "...",             // how long the current state has held
-      "task": null,               // manual short status via tool (e.g. "messen auf gpu:2,3")
-      "taskSince": null
+      "since": "..."              // how long the current state has held
     }
   }
 }
@@ -25,8 +23,7 @@ Two work packages, parallel implementation, strict ownership separation.
   for status purposes (best-effort presence, no correctness claim).
 - **Automatic:** session_start → entry idle; pi.on("agent_start") → busy+since;
   pi.on("agent_end") → idle+since; session_shutdown → remove entry.
-- **Manual:** new tool `set_status {task}` (empty = delete) sets task+taskSince.
-- **list_agents** enriched with: state, task, age since `since`.
+- **list_agents** enriched with: state, age since `since`.
 - Status lives in `.mux/` (gitignored runtime state, not versioned).
 - File ownership: src/index.ts, src/status.ts (NEW), the list_agents part in
   src/message.ts (registerTalk block), test-message.mjs (B1 section at the END).

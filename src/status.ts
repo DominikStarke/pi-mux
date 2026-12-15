@@ -15,8 +15,6 @@ export type AgentStatus = {
   startedAt: string;
   state: "idle" | "busy";
   since: string;
-  task: string | null;
-  taskSince: string | null;
 };
 
 type Doc = { version: 1; agents: Record<string, AgentStatus> };
@@ -49,19 +47,8 @@ export function statusUpsert(cwd: string, name: string, patch: Partial<AgentStat
   const next = { ...prev, ...patch } as AgentStatus;
   if (patch.state && patch.state !== prev.state) {
     next.since = patch.since ?? new Date().toISOString();
-    if (patch.task === undefined) { /* task bleibt erhalten über Transitions */ }
   }
   doc.agents[name] = next;
-  write(cwd, doc);
-}
-
-/** Manueller Kurz-Status; leer/null ⇒ löschen. */
-export function statusSetTask(cwd: string, name: string, task: string | null): void {
-  const doc = read(cwd);
-  const me = doc.agents[name];
-  if (!me) return; // nie registriert → nichts tun
-  me.task = task || null;
-  me.taskSince = task ? new Date().toISOString() : null;
   write(cwd, doc);
 }
 

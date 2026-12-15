@@ -73,11 +73,10 @@ The server parks messages for offline targets instead of dropping them:
 ## Status presence — `.mux/status.json`
 
 Best-effort presence per project: `<cwd>/.mux/status.json` holds one entry
-per agent (`uuid, pid, space, parent, startedAt, state: idle|busy, since,
-task, taskSince`). Lifecycle automates `state` (idle at session start, busy
-during an agent run, idle after; entry removed at shutdown); the `set_status`
-tool sets/clears the short `task` line manually. `list_agents` enriches its
-output with state, task and age. Every agent writes only its own key
+per agent (`uuid, pid, space, parent, startedAt, state: idle|busy, since`).
+Lifecycle automates `state` (idle at session start, busy during an agent run,
+idle after; entry removed at shutdown). `list_agents` enriches its output with
+state and age. Every agent writes only its own key
 (read-merge-write, atomic) — last-write-wins windows are tolerated on purpose.
 
 ## Server routes

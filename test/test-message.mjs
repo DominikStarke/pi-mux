@@ -18,7 +18,7 @@ import {
 } from "../src/message.ts";
 import { parseAgentDef, resolveAgentDefPath, loadAgentDef, resolveSkillPath, resolvePromptPath, resolveMcpConfigs } from "../src/agent-def.ts";
 import { parseMcpYaml } from "../src/mcp-yaml.ts";
-import { statusUpsert, statusSetTask, statusRemove, statusRead } from "../src/status.ts";
+import { statusUpsert, statusRemove, statusRead } from "../src/status.ts";
 import { saveHandoff, loadHandoff, listHandoffs, isValidTaskName, normalizeHandoffKeys } from "../src/handoffs.ts";
 import registerTelegramTools, { sendTelegramMessage } from "../src/tools/telegram.ts";
 
@@ -487,28 +487,23 @@ check("server keeps running after receiver stop", (await fetch(`${muxUrl()}/heal
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-status-"));
   // 1. Upsert legt Eintrag an (idle).
-  statusUpsert(dir, "alpha", { uuid: "u1", pid: 1, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", task: null, taskSince: null });
+  statusUpsert(dir, "alpha", { uuid: "u1", pid: 1, space: "sp-x", startedAt: "t0", state: "idle", since: "t0" });
   check("STATUS: upsert legt Eintrag an", statusRead(dir).alpha?.state === "idle" && statusRead(dir).alpha?.uuid === "u1");
 
-  // 2. Transition busy: since wird aktualisiert, task BLEIBT erhalten.
-  statusSetTask(dir, "alpha", "messen auf gpu:2,3");
+  // 2. Transition busy: since wird aktualisiert.
   statusUpsert(dir, "alpha", { state: "busy", since: "t1" });
-  check("STATUS: busy-Transition behält task", statusRead(dir).alpha?.task === "messen auf gpu:2,3" && statusRead(dir).alpha?.state === "busy");
+  check("STATUS: busy-Transition aktualisiert state+since", statusRead(dir).alpha?.state === "busy" && statusRead(dir).alpha?.since === "t1");
 
   // 3. Zweiter Agent überschreibt fremden Eintrag NICHT.
   statusUpsert(dir, "beta", { uuid: "u2", pid: 2, startedAt: "t0", state: "idle", since: "t0" });
   check("STATUS: Einträge koexistieren", statusRead(dir).alpha?.uuid === "u1" && statusRead(dir).beta?.uuid === "u2");
 
-  // 4. Task leeren.
-  statusSetTask(dir, "alpha", "");
-  check("STATUS: task leeren", statusRead(dir).alpha?.task === null && statusRead(dir).alpha?.taskSince === null);
-
-  // 5. Remove (shutdown) — nur eigener Key.
+  // 4. Remove (shutdown) — nur eigener Key.
   statusRemove(dir, "alpha");
   check("STATUS: remove entfernt nur eigenen Eintrag", statusRead(dir).alpha === undefined && statusRead(dir).beta?.uuid === "u2");
 
-  // 6. Unbekannten entfernen/setzen: No-op, kein Crash.
-  statusRemove(dir, "ghost"); statusSetTask(dir, "ghost", "x");
+  // 5. Unbekannten entfernen: No-op, kein Crash.
+  statusRemove(dir, "ghost");
   check("STATUS: No-op für Unbekannte", Object.keys(statusRead(dir)).length === 1);
 
   // 7. Kaputte Datei ⇒ leer, kein Crash.

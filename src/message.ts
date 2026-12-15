@@ -14,7 +14,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { saveHandoff, loadHandoff, listHandoffs, isValidTaskName } from "./handoffs.ts";
-import { statusRead, statusSetTask } from "./status.ts";
+import { statusRead } from "./status.ts";
 
 // NOTE: message.ts deliberately avoids typebox so it can be tested
 // standalone under Node (typebox is only provided internally by pi). The
@@ -596,37 +596,12 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
           ? peers.map((x: any) => {
               const st = statusMap[x.name];
               const status = st ? ` [${st.state}${st.since ? ` since ${age(st.since)}` : ""}]` : "";
-              const task = st?.task ? ` — “${st.task}”` : "";
-              return `- ${x.name} (uuid ${String(x.uuid).slice(0, 8)}…, pid ${x.pid})${status}${task}`;
+              return `- ${x.name} (uuid ${String(x.uuid).slice(0, 8)}…, pid ${x.pid})${status}`;
             }).join("\n")
           : "(no other agents connected in your space)";
         return { content: [{ type: "text", text: `Connected in space ${s.space ?? "(legacy/global)"}:\n${lines}` }], details: { count: peers.length } };
       } catch (e: any) {
         return { content: [{ type: "text", text: `Error: server not reachable: ${e?.message || e}` }], details: {} };
-      }
-    },
-  });
-
-  pi.registerTool({
-    name: "set_status",
-    label: "Set Status",
-    description:
-      "Set or clear your short status line in the swarm presence file " +
-      "(<cwd>/.mux/status.json) — e.g. current task or held resources. " +
-      "Empty task clears it. Visible via list_agents.",
-    promptSnippet: "Announce your current task/resources to the swarm",
-    parameters: Type.Object({
-      task: Type.String({ description: "Short status text; empty string clears it" }),
-    }),
-    async execute(_id: string, input: any) {
-      const s = getSession();
-      if (!s) return { content: [{ type: "text", text: "Error: no mux session registered." }], details: {} };
-      try {
-        statusSetTask(s.cwd, s.name, String(input?.task ?? ""));
-        const t = String(input?.task ?? "").trim();
-        return { content: [{ type: "text", text: t ? `Status set: “${t}”` : "Status cleared." }], details: {} };
-      } catch (e: any) {
-        return { content: [{ type: "text", text: `Error: ${e?.message || e}` }], details: {} };
       }
     },
   });

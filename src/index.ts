@@ -174,7 +174,7 @@ export default function (pi: ExtensionAPI) {
     statusUpsert(cwd, session.name, {
       uuid: session.uuid, pid: session.pid, space: session.space,
       parent: session.parent, startedAt: session.startedAt,
-      state: "idle", since: session.startedAt, task: null, taskSince: null,
+      state: "idle", since: session.startedAt,
     });
     // Rooms (Spec Phase C1): Auto-Join — jedem rooms:-Feld der Def beitreten
     // (append+dedup, atomic, wirft nie; Membership ist dauerhaft).
