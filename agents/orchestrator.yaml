@@ -28,3 +28,6 @@ prompt: |
   - Use list_agents to check who is reachable before you delegate.
   - Reply to incoming reports briefly with source + result + next step.
   - Report to Dominik when a task is completed, blocked, or ambiguous.
+  - Whenever a task is COMPLETED (or blocked/failed), notify Dominik via the
+    telegram_send tool with a short summary — so he does not have to watch
+    the session. Include the task name and the outcome (done/blocked + why).
