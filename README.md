@@ -90,6 +90,8 @@ MUX_AGENT=worker.yaml pi    # search: .mux/agents/ → $MUX_AGENT_DIR / repo age
 
 ## Tools
 
+### Core
+
 | Tool | Purpose |
 |---|---|
 | `message` | Send to an agent (name/uuid prefix) or `#room` (room broadcast); options: `urgent`, `context` |
@@ -98,9 +100,18 @@ MUX_AGENT=worker.yaml pi    # search: .mux/agents/ → $MUX_AGENT_DIR / repo age
 | `save_handoff` | Write a handoff note (summary, next steps, context references) |
 | `load_handoff` | Read the handoff note for a task |
 | `list_handoffs` | List existing handoff notes (task, from, timestamp) |
-| `web_fetch` | Fetch a URL as readable text (Jina Reader, no key needed) |
-| `web_search` | Web search (Brave; registers only with `BRAVE_API_KEY`) |
-| `telegram_send` | Send a message to the configured Telegram chat (see [telegram setup](docs/telegram-setup.md)) |
+
+### Optional
+
+These register only when listed in an agent def's `tools:` **and** their
+credential is present in `~/.pi/agent/mux.env` (otherwise the tool simply does
+not exist):
+
+| Tool | Purpose | Setup |
+|---|---|---|
+| `web_fetch` | Fetch a URL as readable text (Jina Reader) | none — works out of the box |
+| `web_search` | Web search (Brave) | [docs/web-search-setup.md](docs/web-search-setup.md) |
+| `telegram_send` | Send a message to the configured Telegram chat | [docs/telegram-setup.md](docs/telegram-setup.md) |
 
 ## Secrets
 
@@ -118,6 +129,7 @@ chat id), see [docs/telegram-setup.md](docs/telegram-setup.md).
 - [docs/architecture.md](docs/architecture.md) — implementation notes
   (components, flow, delivery, status, server routes, isolation)
 - [docs/telegram-setup.md](docs/telegram-setup.md) — Telegram bot walkthrough
+- [docs/web-search-setup.md](docs/web-search-setup.md) — Brave Search API key setup
 - [docs/container.md](docs/container.md) — running pi in the test container
 - `docs/spec-*.md` — per-feature specs (delivery, rooms, handoffs, skills,
   prompts, mcp, …)
