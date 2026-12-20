@@ -89,8 +89,11 @@ das elternlose `TELEGRAM_ROUTE_TO`-Ziel (Default orchestrator) eine aufklappbare
 **Chat-Nachricht** (`telegram/chat.ts`, eigener Renderer; KEIN Widget — pi-1.10
 schneidet Widget-Arrays bei 10 Zeilen ab, Renderer werden nicht gesliced):
 
-- collapsed: kurzer Hinweis; expanded: voller Pairing-Link + QR + Ablauf ohne
-  10-Zeilen-Limit im Chat-Verlauf.
+- collapsed: Pairing-Link + aufgelöster Tastaturhinweis aus der globalen
+  `app.tools.expand`-Bindung (Default **Ctrl+O**, User-Keybindings werden via
+  `opts.keyHint` respektiert — Expandieren ist Tastendruck, kein Klick/Enter);
+  expanded: voller Pairing-Link + QR + Ablauf ohne 10-Zeilen-Limit im
+  Chat-Verlauf.
 - Modell-Content ist ein kurzer tokenfreier Hinweis; Link/QR/Token stehen nur in
   den Renderer-Details/UI (gehen nicht in den LLM-Kontext); Versand mit
   `triggerTurn:false` (startet keinen Turn).

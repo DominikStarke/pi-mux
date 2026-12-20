@@ -197,7 +197,13 @@ const botUser = async () => "mybot";
   const qrLines = (msg?.details?.qr ?? "").split("\n").filter(Boolean);
   check("CHAT: QR hat >10 Zeilen (Widget-Limit entfällt im Chat)", qrLines.length > 10, `lines=${qrLines.length}`);
   const collapsed = pairingChatRenderData(msg, false);
-  check("CHAT: collapsed kurz (kein QR/Link in Lines)", collapsed.lines.length === 0 && collapsed.headline.length < 60);
+  check("CHAT: collapsed zeigt echten Link + Hint (kein QR)",
+    collapsed.lines.some((l) => /Link: https:\/\/t\.me\/mybot/.test(l))
+    && collapsed.lines.some((l) => /Ctrl\+O to show QR\/link/.test(l))
+    && !collapsed.lines.some((l) => /█/.test(l)));
+  // Custom keyHint (User-Keybindings) wird respektiert.
+  const collapsedCustom = pairingChatRenderData(msg, false, "F2 to show QR/link");
+  check("CHAT: collapsed custom keyHint", collapsedCustom.lines.some((l) => /F2 to show QR\/link/.test(l)) && !collapsedCustom.lines.some((l) => /Ctrl\+O/.test(l)));
   const expanded = pairingChatRenderData(msg, true);
   check("CHAT: expanded enthält alle QR-Zeilen + Link", expanded.lines.length >= qrLines.length + 2 && expanded.lines.some((l) => /Link: https:\/\/t\.me\/mybot/.test(l)));
 

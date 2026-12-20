@@ -114,12 +114,13 @@ export default function (pi: ExtensionAPI) {
   // expanded voller QR ohne Limit. Modell-Content bleibt token-/QR-frei (details
   // gehen nicht in den LLM-Kontext).
   pi.registerMessageRenderer(PAIRING_CHAT_TYPE, (message: any, opts: any, theme: any) => {
-    const { headline, lines } = pairingChatRenderData(message, opts?.expanded);
+    // Tastaturhinweis über die globale app.tools.expand-Bindung auflösen
+    // (respektiert User-Keybindings; Fallback Ctrl+O).
+    const expandHint = opts?.keyHint?.("app.tools.expand", "to show QR/link") ?? "Ctrl+O to show QR/link";
+    const { headline, lines } = pairingChatRenderData(message, opts?.expanded, expandHint);
     const box = new Box(opts?.outputPad ?? 0, 1, (t: any) => theme.bg("customMessageBg", t));
     box.addChild(new Text(theme.fg("accent", headline), 0, 0));
-    if (opts?.expanded) {
-      for (const line of lines) box.addChild(new Text(line, 0, 0));
-    }
+    for (const line of lines) box.addChild(new Text(line, 0, 0)); // collapsed UND expanded
     return box;
   });
 

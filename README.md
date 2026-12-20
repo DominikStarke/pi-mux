@@ -153,7 +153,8 @@ filters apply: `TELEGRAM_ROUTE_TO` must name an agent **without** a `parent`
 **Workspace auto-pairing** (default on, opt-out `TELEGRAM_AUTO_PAIR=0`): after
 the poller starts, the routed parent-less agent shows a pairing **chat message**
 (a normal, expandable pi chat message — not a widget, so the QR is not cut at the
-10-line widget limit): collapsed a short hint, expanded the full deep link + QR +
+10-line widget limit): collapsed the link plus a key hint from pi's global
+`app.tools.expand` binding (default Ctrl+O), expanded the full deep link + QR +
 expiry. The model content is a short token-free hint and the message starts no
 turn (`triggerTurn:false`); the token is reused while valid, never replaced while
 a proposal is pending, and per-session dedup means `/reload` shows no duplicates

@@ -113,8 +113,11 @@ With `TELEGRAM_POLL=1` the routed parent-less target agent (default
 `orchestrator`) shows a pairing **chat message** (a normal, expandable pi chat
 message — not a widget) after the poller starts:
 
-- collapsed: short hint; expanded: the full pairing deep link + QR + expiry —
-  the QR is NOT subject to the 10-line widget limit in the chat history;
+- collapsed: the pairing link plus a keyboard hint resolved from pi's global
+  `app.tools.expand` binding (default **Ctrl+O**, user keybindings respected) —
+  expansion is a keypress, not a click/Enter; expanded: the full pairing deep
+  link + QR + expiry — the QR is NOT subject to the 10-line widget limit in the
+  chat history;
 - the model content is a short token-free hint; link/QR/token live only in the
   renderer details/UI, and the message is sent with `triggerTurn:false` (it
   starts no turn);

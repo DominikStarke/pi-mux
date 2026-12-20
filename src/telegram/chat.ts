@@ -74,12 +74,19 @@ export function pairingAlreadyShown(entries: unknown[] | undefined, token: strin
     && ((e?.details?.token ?? e?.data?.token) === token));
 }
 
-/** Render-Daten für den Renderer (pure, testbar): collapsed = kurz,
- *  expanded = volle QR-Zeilen (KEIN 10-Zeilen-Limit im Chat). */
-export function pairingChatRenderData(message: any, expanded?: boolean): { headline: string; lines: string[] } {
+/** Render-Daten für den Renderer (pure, testbar): collapsed = Link + aufgelöster
+ *  Tastaturhinweis (Pi nutzt globale app.tools.expand, Default Ctrl+O — kein
+ *  Klick/Enter), expanded = volle QR-Zeilen (KEIN 10-Zeilen-Limit im Chat).
+ *  expandHint wird vom Aufrufer via opts.keyHint("app.tools.expand", …) aufgelöst
+ *  (respektiert User-Keybindings); Default für Tests/Fallback. */
+export function pairingChatRenderData(message: any, expanded?: boolean, expandHint = "Ctrl+O to show QR/link"): { headline: string; lines: string[] } {
   const d = (message?.details ?? {}) as PairingChatDetails;
   if (!expanded) {
-    return { headline: "✉ Telegram pairing — expand for QR/link", lines: [] };
+    const lines: string[] = [];
+    if (d.isTokenOnly) lines.push(`Token: ${d.token ?? "?"}`);
+    else if (d.link) lines.push(`Link: ${d.link}`);
+    lines.push(expandHint);
+    return { headline: "✉ Telegram pairing", lines };
   }
   const lines: string[] = [];
   if (d.isTokenOnly) {
