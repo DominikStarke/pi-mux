@@ -8,7 +8,8 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | File | Purpose |
 |---|---|
 | `index.ts` | Extension entry point: `session_start` → register session, boot server, start receiving |
-| `message.ts` | Client: `message` tool, SSE receiving, `ensureServer`, room expansion, context inlining (typebox-free → testable standalone) |
+| `message.ts` | Kompatibilitäts-Barrel: re-exportiert die öffentliche Client-API unverändert (Phase-1-Modularisierung) |
+| `message/*.ts` | Client-Implementation: `config` (Port/Node-Bin), `session` (Registry/Identität), `rooms`, `server-boot` (ensureServer), `client` (HTTP), `receive` (SSE/Ingest), `format`, `context` (B3-Inlining), `tools` (Tool/Command-Registration) — typebox-free → standalone testbar |
 | `server.ts` | Communication server (Node built-ins only; `node server.ts` runs directly) |
 | `agent-def.ts` | Minimal YAML parser for agent definitions (no dependencies, standalone testable) |
 | `status.ts` | Status presence in `<cwd>/.mux/status.json` (idle/busy + short task line) |
