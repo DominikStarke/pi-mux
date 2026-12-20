@@ -14,8 +14,9 @@ import {
   ensureServer, sendMsg, listSessions,
   receiveLoop, stopReceiving, muxUrl, computeSpaceId,
   ingestFrame, postAck, muxMessageContent, stripMuxReplyNote, expandContextRefs,
-  joinRooms, expandRoomTarget,
+  joinRooms, expandRoomTarget, registerTalk,
 } from "../src/message.ts";
+import { readContextUsage, formatContextUsage } from "../src/context-usage.ts";
 import { parseAgentDef, resolveAgentDefPath, loadAgentDef, resolveSkillPath, resolvePromptPath, resolveMcpConfigs } from "../src/agent-def.ts";
 import { parseMcpYaml } from "../src/mcp-yaml.ts";
 import { statusUpsert, statusRemove, statusRead } from "../src/status.ts";
@@ -1130,6 +1131,68 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   globalThis.fetch = realFetch;
   if (savedEnv.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = savedEnv.token;
   if (savedEnv.chat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = savedEnv.chat;
+}
+
+// ─── Unit: Kontextauslastung (Spec Phase 1 — Publishing + list_agents-Anzeige) ─
+// Seam-Tests: readContextUsage (Stub-ctx) + statusUpsert/usage-Feld +
+// list_agents-Display über registerTalk. index.ts selbst ist nicht standalone
+// importierbar (pi/typebox) — die Verdrahtung ist dort zeilenweise gespiegelt.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-usage-"));
+  const now = new Date();
+  const freshUsage = { tokens: 44564, contextWindow: 524288, percent: 8.5, at: now.toISOString() };
+
+  // 1. Publishing mit Stub-ctx: usage additiv, busy/since bleiben korrekt.
+  const ctxOk = { getContextUsage: () => ({ tokens: 44564, contextWindow: 524288, percent: 8.5 }) };
+  const meta = readContextUsage(ctxOk, now);
+  statusUpsert(dir, "self", { uuid: "u-self", pid: 1, state: "busy", since: "t-busy" });
+  if (meta) statusUpsert(dir, "self", { usage: meta });
+  const selfSt = statusRead(dir).self;
+  check("USAGE: Publishing ergänzt usage, busy/since bleiben", selfSt?.state === "busy" && selfSt?.since === "t-busy" && selfSt?.usage?.tokens === 44564 && selfSt?.usage?.contextWindow === 524288);
+
+  // 2. readContextUsage null (unklar/wertlos/wirft) ⇒ KEIN Patch geschrieben.
+  statusUpsert(dir, "self2", { uuid: "u2", pid: 2, state: "idle", since: "t0" });
+  const before2 = JSON.stringify(statusRead(dir).self2);
+  const badCtxs = [null, undefined, {}, { getContextUsage: () => null }, { getContextUsage: () => { throw new Error("boom"); } }, { getContextUsage: () => ({ tokens: 5 }) }]; // letztes: kein contextWindow ⇒ null
+  for (const bad of badCtxs) { const m = readContextUsage(bad); if (m) statusUpsert(dir, "self2", { usage: m }); }
+  check("USAGE: null/throw/kein-Fenster ⇒ kein kaputter Patch", JSON.stringify(statusRead(dir).self2) === before2);
+
+  // 3. Format-Helper (Anzeige-String für list_agents).
+  check("USAGE: formatContextUsage → '8.5% · 44.5k/524k tokens'", formatContextUsage(freshUsage) === "8.5% · 44.5k/524k tokens");
+  check("USAGE: formatContextUsage leer bei tokens+percent null (nach Kompaktierung)", formatContextUsage({ tokens: null, contextWindow: 524288, percent: null, at: now.toISOString() }) === "");
+
+  // 4. list_agents-Display: frischer Peer bekommt [ctx …], stale/fehlend/leer weg.
+  statusUpsert(dir, "alpha", { uuid: "ua", pid: 11, space: "sp-x", startedAt: "t0", state: "busy", since: "t1", usage: freshUsage });
+  statusUpsert(dir, "beta", { uuid: "ub", pid: 12, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { ...freshUsage, at: new Date(now.getTime() - 20 * 60 * 1000).toISOString() } }); // >15 min ⇒ stale
+  statusUpsert(dir, "gamma", { uuid: "ug", pid: 13, space: "sp-x", startedAt: "t0", state: "idle", since: "t0" }); // altes Format: kein usage-Feld
+  statusUpsert(dir, "delta", { uuid: "ud", pid: 14, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { tokens: null, contextWindow: 524288, percent: null, at: now.toISOString() } }); // leer ⇒ weg
+
+  const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }), Boolean: (o) => ({ type: "boolean", ...o }), Optional: (t, o) => ({ ...t, optional: true }), Array: (t, o) => ({ type: "array", ...o }) };
+  const tools = {};
+  const piStub = { registerTool: (t) => { tools[t.name] = t; }, registerCommand: () => {} };
+  const selfS = { uuid: "u-self", name: "self", pid: process.pid, cwd: dir, startedAt: now.toISOString(), space: "sp-x" };
+  registerTalk(piStub, () => selfS, TypeStub);
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ json: async () => ({ sessions: [
+    { uuid: "u-self", name: "self", pid: process.pid, space: "sp-x" }, // selbst → ausgeschlossen
+    { uuid: "ua", name: "alpha", pid: 11, space: "sp-x" },
+    { uuid: "ub", name: "beta", pid: 12, space: "sp-x" },
+    { uuid: "ug", name: "gamma", pid: 13, space: "sp-x" },
+    { uuid: "ud", name: "delta", pid: 14, space: "sp-x" },
+    { uuid: "uo", name: "outsider", pid: 15, space: "sp-other" }, // fremder Space → gefiltert
+  ] }) });
+  let res;
+  try { res = await tools.list_agents.execute("t1", {}); } finally { globalThis.fetch = realFetch; }
+  const out = res.content[0].text;
+  const lineOf = (name) => out.split("\n").find((l) => l.startsWith(`- ${name} `)) ?? "";
+  check("USAGE: frischer Peer → [ctx 8.5% · 44.5k/524k tokens]", lineOf("alpha").includes("[ctx 8.5% · 44.5k/524k tokens]"));
+  check("USAGE: busy/since bleibt beim frischen Peer erhalten", /\[busy since /.test(lineOf("alpha")));
+  check("USAGE: stale (>15 min) → ohne Fehler weggelassen", lineOf("beta").includes("beta") && !lineOf("beta").includes("[ctx"));
+  check("USAGE: fehlendes usage-Feld (alter Peer) → Zeile ohne [ctx]", lineOf("gamma").includes("gamma") && !lineOf("gamma").includes("[ctx"));
+  check("USAGE: leere Werte (tokens/percent null) → weggelassen", lineOf("delta").includes("delta") && !lineOf("delta").includes("[ctx"));
+  check("USAGE: fremder Space nicht gelistet", !out.includes("outsider"));
+  check("USAGE: Tool-Beschreibung erwähnt ctx-Anzeige", /\[ctx /.test(String(tools.list_agents.description)));
 }
 
 console.log(failures === 0 ? "\nALL TESTS PASSED" : `\n${failures} TEST(S) FAILED`);

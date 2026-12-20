@@ -5,6 +5,7 @@
  */
 import { saveHandoff, loadHandoff, listHandoffs, isValidTaskName } from "../handoffs.ts";
 import { statusRead } from "../status.ts";
+import { isStaleUsage, formatContextUsage } from "../context-usage.ts";
 import { muxUrl } from "./config.ts";
 import { sendMsg, listSessions } from "./client.ts";
 import { expandRoomTarget } from "./rooms.ts";
@@ -67,7 +68,8 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
     label: "List Agents",
     description:
       "List other pi-mux agents currently connected in the same space (excluding yourself). " +
-      "Returns name, uuid prefix and pid per agent — use before messaging to check who is reachable.",
+      "Returns name, uuid prefix and pid per agent — use before messaging to check who is reachable. " +
+      "Peers with fresh context usage show it as [ctx <percent>% · <used>/<window> tokens]; stale or missing usage is omitted.",
     promptSnippet: "List connected pi-mux agents in the current space",
     promptGuidelines: [
       "Use list_agents to discover reachable message targets in the current space before sending.",
@@ -95,7 +97,11 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
           ? peers.map((x: any) => {
               const st = statusMap[x.name];
               const status = st ? ` [${st.state}${st.since ? ` since ${age(st.since)}` : ""}]` : "";
-              return `- ${x.name} (uuid ${String(x.uuid).slice(0, 8)}…, pid ${x.pid})${status}`;
+              // Kontextauslastung (Spec Phase 1): nur frische Werte zeigen
+              // ([ctx …]); stale (>15 min)/fehlend/leer ⇒ einfach weg — nie ein Fehler.
+              const usage = st?.usage && !isStaleUsage(st.usage) ? formatContextUsage(st.usage) : "";
+              const usagePart = usage ? ` [ctx ${usage}]` : "";
+              return `- ${x.name} (uuid ${String(x.uuid).slice(0, 8)}…, pid ${x.pid})${status}${usagePart}`;
             }).join("\n")
           : "(no other agents connected in your space)";
         return { content: [{ type: "text", text: `Connected in space ${s.space ?? "(legacy/global)"}:\n${lines}` }], details: { count: peers.length } };

@@ -20,6 +20,7 @@ import { Box, Text } from "@earendil-works/pi-tui";
 import { loadAgentDef, resolveAgentDefPath, resolveSkillPath, resolvePromptPath, resolveMcpConfigs, THINKING_LEVELS, type AgentDef } from "./agent-def.ts";
 import { loadMuxSecrets } from "./secrets.ts";
 import { statusUpsert, statusRemove } from "./status.ts";
+import { readContextUsage } from "./context-usage.ts";
 import registerWebTools from "./tools/web.ts";
 import registerTelegramTools from "./tools/telegram.ts";
 import { stripMuxReplyNote } from "./message.ts";
@@ -50,6 +51,18 @@ export default function (pi: ExtensionAPI) {
   // Resolved agent name (MUX_NAME env or name from the MUX_AGENT def) —
   // set at session_start; /mux-continue needs the same name.
   let resolvedAgentName = "";
+
+  // Kontextauslastung (Spec Phase 1): readContextUsage(ctx) über statusUpsert
+  // veröffentlichen (additives `usage`-Feld). Session-Guard: nur wenn diese
+  // Session registriert ist; readContextUsage ⇒ null (unbekannt/wertlos)
+  // ⇒ KEIN Patch — nie einen kaputten Wert schreiben. Kein Timer: nur an
+  // Lifecycle-Events publishen (statusUpsert/statusRead werfen nie).
+  function publishContextUsage(ctx: any): void {
+    if (!session) return;
+    const usage = readContextUsage(ctx);
+    if (!usage) return;
+    statusUpsert(session.cwd, session.name, { usage });
+  }
 
   // Role prompt from MUX_AGENT: full replacement of the system prompt
   // (legacy semantics of the swarm defs — pure specialists without coding chrome).
@@ -179,6 +192,7 @@ export default function (pi: ExtensionAPI) {
       parent: session.parent, startedAt: session.startedAt,
       state: "idle", since: session.startedAt,
     });
+    publishContextUsage(ctx);
     // Rooms (Spec Phase C1): Auto-Join — jedem rooms:-Feld der Def beitreten
     // (append+dedup, atomic, wirft nie; Membership ist dauerhaft).
     if (name && agentDef?.rooms?.length) joinRooms(cwd, name, agentDef.rooms);
@@ -236,14 +250,22 @@ export default function (pi: ExtensionAPI) {
   // Busy tracking: messages that arrive during a run go into the pending
   // queue (no more steering — the steer window may already be closed exactly
   // at the turn end, and the message would just be persisted).
-  pi.on("agent_start", async () => {
+  pi.on("agent_start", async (_event, ctx) => {
     state.runBusy = true;
     if (session) statusUpsert(session.cwd, session.name, { state: "busy", since: new Date().toISOString() });
+    publishContextUsage(ctx);
   });
-  pi.on("agent_end", async () => {
+  pi.on("agent_end", async (_event, ctx) => {
     state.runBusy = false;
     if (session) statusUpsert(session.cwd, session.name, { state: "idle", since: new Date().toISOString() });
+    publishContextUsage(ctx);
   });
+  // Kontextauslastung (Spec Phase 1): zusätzliche Publish-Punkte ohne
+  // Busy-Effekt — turn_end (nach jedem Turn), Kompaktierung (tokens/percent
+  // bis zur nächsten Antwort null — first-class) und Modellwechsel (neues Fenster).
+  pi.on("turn_end", async (_event, ctx) => { publishContextUsage(ctx); });
+  pi.on("session_compact", async (_event, ctx) => { publishContextUsage(ctx); });
+  pi.on("model_select", async (_event, ctx) => { publishContextUsage(ctx); });
   // Race fix: messages arriving exactly at the turn end are fired HERE
   // explicitly — each one gets its own run; nothing stays parked
   // until the next human input.

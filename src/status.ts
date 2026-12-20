@@ -6,6 +6,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { ContextUsageMeta } from "./context-usage.ts";
 
 export type AgentStatus = {
   uuid: string;
@@ -15,6 +16,15 @@ export type AgentStatus = {
   startedAt: string;
   state: "idle" | "busy";
   since: string;
+  /**
+   * Kontextauslastung (Spec Phase 1) — ADDITIV und optional: Einträge ohne
+   * dieses Feld (ältere Stände) bleiben vollständig gültig. Werter werden
+   * über statusUpsert() gesetzt; Quelle ist ausschließlich pi's
+   * ctx.getContextUsage() (siehe src/context-usage.ts, keine Eigen-Schätzung).
+   * tokens/percent dürfen null sein (nach Kompaktierung bis zur nächsten
+   * LLM-Antwort); `at` ist die ISO-Basis für die Stale-Prüfung.
+   */
+  usage?: ContextUsageMeta;
 };
 
 type Doc = { version: 1; agents: Record<string, AgentStatus> };
