@@ -3,9 +3,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { recordReply, resolveReply, isChatAllowed, createPairing, consumePairing, markPairingProposed } from "../src/telegram/shared.ts";
-import { setQrRun, generatePairingQr } from "../src/telegram/qr.ts";
+import { setQrRun, generatePairingQr, defaultQrRun } from "../src/telegram/qr.ts";
 import registerTelegramTools, { sendTelegramMessage } from "../src/tools/telegram.ts";
 
 const REPO = path.resolve(fileURLToPath(import.meta.url), "../..");
@@ -118,8 +119,10 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   check("QR: Content trägt QR-Block + Link + Ablaufzeit",
     /QR \(derselbe Link/.test(r.content[0].text) && r.content[0].text.includes("█▀█ qr") && /gültig bis/.test(r.content[0].text) && r.details?.qr_available === true);
   const qc = qrCalls[qrCalls.length - 1];
-  check("QR: qrencode ohne Shell; Token NUR via stdin (nicht in argv)",
-    qc?.cmd === "qrencode" && !qc.args.some((a) => /start=|[0-9a-f]{16}/.test(a)) && /\?start=[0-9a-f]{16}/.test(qc?.input ?? ""));
+  check("QR: qrencode ohne Shell; Token NUR via stdin (nicht in argv); quiet zone -m 4",
+    qc?.cmd === "qrencode" && qc.args.includes("-t") && qc.args.includes("utf8")
+    && qc.args[qc.args.indexOf("-m") + 1] === "4"
+    && !qc.args.some((a) => /start=|[0-9a-f]{16}/.test(a)) && /\?start=[0-9a-f]{16}/.test(qc?.input ?? ""));
   setQrRun(async () => ({ ok: false, error: "ENOENT" }));
   r = await pi.tools.telegram_pairing_start.execute("t14", {});
   check("QR fallback: Binary fehlt → Textlink + klare Notice, kein QR",
@@ -144,6 +147,22 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
     check("QR smoke (echtes qrencode): mehrzeiliger Output", real.ok === true && real.qr.split("\n").length > 3);
   } else {
     check("QR smoke: qrencode nicht installiert → übersprungen", true);
+  }
+  // Regression: close-Handler wertet Exitcode/Signal aus — exit 1 MIT Output ist Fehler.
+  const exitFail = await defaultQrRun(process.execPath, ["-e", 'process.stdout.write("partial"); process.exit(1)'], { input: "", timeoutMs: 5000, maxBytes: 1024 });
+  check("QR regression: exit 1 mit Output → ok:false", exitFail.ok === false && /exit code 1/.test(exitFail.error ?? ""));
+  const exitOk = await defaultQrRun(process.execPath, ["-e", 'process.stdout.write("ok")'], { input: "", timeoutMs: 5000, maxBytes: 1024 });
+  check("QR regression: exit 0 → ok:true", exitOk.ok === true && exitOk.output === "ok");
+  // Dekodierung nur wenn lokaler Decoder vorhanden (zbarimg) — kein externer Dienst.
+  if (fs.existsSync("/usr/bin/zbarimg") || fs.existsSync("/usr/local/bin/zbarimg")) {
+    const tmpPng = path.join(os.tmpdir(), `qr-smoke-${Date.now()}.png`);
+    const gen = spawnSync("qrencode", ["-s", "4", "-o", tmpPng], { input: "https://t.me/mybot?start=deadbeef" });
+    const dec = spawnSync("zbarimg", ["--raw", "-q", tmpPng]);
+    check("QR decode smoke (lokaler Decoder): Link zurückdekodiert",
+      gen.status === 0 && dec.stdout.toString().trim() === "https://t.me/mybot?start=deadbeef");
+    fs.rmSync(tmpPng, { force: true });
+  } else {
+    check("QR decode smoke: kein lokaler Decoder vorhanden → übersprungen", true);
   }
   // Redaction: Netzwerk-Fehler mit Token in der Message → redigiert.
   globalThis.fetch = async () => { throw new Error(`connect ECONNREFUSED https://api.telegram.org/bot${T}/x`); };

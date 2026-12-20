@@ -52,9 +52,15 @@ export const defaultQrRun: QrRun = (cmd, args, { input, timeoutMs, maxBytes }) =
         finish({ ok: false, error: "output limit exceeded" });
       }
     });
-    child.stderr?.on("data", (c) => { err += String(c); });
-    child.on("close", () => {
-      finish({ ok: true, output: out, ...(err ? { error: err.slice(0, 200) } : {}) });
+    child.stderr?.on("data", (c) => { if (err.length < 4096) err += String(c); }); // begrenzt akkumulieren
+    child.on("close", (code, signal) => {
+      // Erfolg NUR bei Exitcode 0 und ohne Kill-Signal; Nicht-Null gilt auch
+      // bei vorhandenem Output als Fehler (kurzer Grund).
+      if (code === 0 && !signal) {
+        finish({ ok: true, output: out, ...(err ? { error: err.slice(0, 200) } : {}) });
+      } else {
+        finish({ ok: false, error: `qrencode exit code ${code ?? "?"}${signal ? ` signal ${signal}` : ""}` });
+      }
     });
     // Token/Link NUR über stdin — nie in argv.
     try { child.stdin?.end(input); } catch { /* stdin geschlossen */ }
@@ -78,7 +84,7 @@ export async function generatePairingQr(
   const timeoutMs = opts?.timeoutMs ?? 5000;
   const maxBytes = opts?.maxBytes ?? 64 * 1024;
   try {
-    const r = await runner("qrencode", ["-t", "utf8", "-m", "1"], { input: link, timeoutMs, maxBytes });
+    const r = await runner("qrencode", ["-t", "utf8", "-m", "4"], { input: link, timeoutMs, maxBytes });
     if (!r.ok) return { ok: false, error: r.error ?? "qr generation failed" };
     if (!r.output || !r.output.trim()) return { ok: false, error: "empty qr output" };
     return { ok: true, qr: r.output };
