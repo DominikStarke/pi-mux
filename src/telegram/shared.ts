@@ -200,7 +200,7 @@ export function markPairingProposed(cwd: string, chatId: unknown): boolean {
 /** Confirm: Entry MUSS pending sein und chatId matchen; bestätigt genau EINMAL
  *  (confirmed-Flag), dann erst addChatToAllowlist. Beliebige/fremde/wiederholte
  *  Confirms werden abgelehnt. */
-export function confirmPairing(cwd: string, chatId: unknown): { ok: boolean; error?: string } {
+export function confirmPairing(cwd: string, chatId: unknown, space?: string): { ok: boolean; error?: string } {
   const chat = validChatId(chatId);
   if (!chat) return { ok: false, error: "invalid chat_id" };
   const file = pairingFile(cwd);
@@ -214,7 +214,51 @@ export function confirmPairing(cwd: string, chatId: unknown): { ok: boolean; err
   }
   atomicWrite(file, { ...doc, pending: false, confirmed: true });
   addChatToAllowlist(cwd, chat);
+  if (space) writeWorkspacePairing(cwd, space, chat);
+  emitPairingChanged();
   return { ok: true };
+}
+
+// ─── Workspace-Pairing-Status (.mux/telegram-workspace.json) ────────────────
+// Additiv: schreibt NUR diesen Status; die Allowlist (inkl. manuell gepaarter
+// Chats) bleibt unangetastet. TELEGRAM_CHAT_ID allein gilt NICHT als
+// Workspace-Pairing — nur eine erfolgreiche Bestätigung schreibt diesen Stand.
+
+export type WorkspacePairing = { space: string; chatId: string; confirmedAt: string };
+
+export function workspacePairingFile(cwd: string): string {
+  return path.join(cwd, ".mux", "telegram-workspace.json");
+}
+
+export function readWorkspacePairing(cwd: string): WorkspacePairing | null {
+  const doc = readJson(workspacePairingFile(cwd));
+  if (!doc || typeof doc.chatId !== "string" || typeof doc.space !== "string") return null;
+  return { space: doc.space, chatId: doc.chatId, confirmedAt: String(doc.confirmedAt ?? "") };
+}
+
+function writeWorkspacePairing(cwd: string, space: string, chatId: string): void {
+  atomicWrite(workspacePairingFile(cwd), { space, chatId, confirmedAt: new Date().toISOString() });
+}
+
+/** Pairing-File-Rohstand (für Auto-Pairing: Reuse/Pending/Expiry). */
+export function readPairingState(cwd: string): { token?: string; expiresAt?: number; consumed?: boolean; pending?: boolean; chatId?: string; confirmed?: boolean } | null {
+  return readJson(pairingFile(cwd));
+}
+
+// ─── Change-Registry (Tool/Poller → UI-Widget) ───────────────────────────────
+// confirmPairing emittiert; die Session-Integration registriert einen Updater,
+// der das pi-Widget neu rendert/cleared. Keine pi-Abhängigkeit in shared.ts.
+
+type PairingListener = () => void;
+const pairingListeners = new Set<PairingListener>();
+
+export function onPairingChanged(cb: PairingListener): () => void {
+  pairingListeners.add(cb);
+  return () => pairingListeners.delete(cb);
+}
+
+export function emitPairingChanged(): void {
+  for (const cb of [...pairingListeners]) { try { cb(); } catch { /* Listener-Fehler dürfen nie kippen */ } }
 }
 
 // ─── Inbound-Text für das Modell (Kontext Pflicht) ───────────────────────────

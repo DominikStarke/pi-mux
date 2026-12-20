@@ -28,10 +28,18 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   process.env.TELEGRAM_BOT_TOKEN = T;
   process.env.TELEGRAM_CHAT_ID = "-100";
 
-  // Gate unverändert: ohne Chat-ID kein telegram_send.
+  // Gate (First-Chat-Fix): Token allein → alle 4 Tools registriert;
+  // send/invite ohne Ziel-Chat melden beim CALL einen Konfigurationsfehler.
   delete process.env.TELEGRAM_CHAT_ID;
   const pi0 = mkPi(); registerTelegramTools(pi0, TypeStub);
-  check("TOOLS: Gate ohne Chat-ID erhalten", !pi0.tools.telegram_send);
+  check("TOOLS: nur Token → alle 4 Tools registriert (First-Chat-Fix)",
+    ["telegram_send", "telegram_invite_link", "telegram_pairing_start", "telegram_pairing_confirm"].every((n) => !!pi0.tools[n]));
+  let cfgCalls = 0;
+  globalThis.fetch = async () => { cfgCalls++; return { ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) }; };
+  let cfgR = await pi0.tools.telegram_send.execute("cfg1", { text: "hi" });
+  check("TOOLS: send ohne Ziel-Chat → Konfigurationsfehler (kein fetch)", /no target chat configured/.test(cfgR.content[0].text) && cfgCalls === 0);
+  cfgR = await pi0.tools.telegram_invite_link.execute("cfg2", {});
+  check("TOOLS: invite ohne Ziel-Chat → Konfigurationsfehler (kein fetch)", /no target chat configured/.test(cfgR.content[0].text) && cfgCalls === 0);
   process.env.TELEGRAM_CHAT_ID = "-100";
   const pi = mkPi(); registerTelegramTools(pi, TypeStub);
   check("TOOLS: mit Token+Chat-ID registriert (4 Tools)",

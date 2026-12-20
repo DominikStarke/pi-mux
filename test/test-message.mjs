@@ -1074,11 +1074,12 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   registerTelegramTools(piNoCfg, TypeStub);
   check("TELEGRAM: ohne Token/Chat-ID → nicht registriert", !piNoCfg.tools.telegram_send);
 
-  // 2. Nur Token (keine Chat-ID) → ebenfalls nicht registriert.
+  // 2. Nur Token (keine Chat-ID) → registriert JETZT (First-Chat-Fix):
+  //    Pairing funktioniert ohne Ziel-Chat; send/invite melden erst beim Call.
   process.env.TELEGRAM_BOT_TOKEN = T;
   const piHalfCfg = mkPi();
   registerTelegramTools(piHalfCfg, TypeStub);
-  check("TELEGRAM: ohne Chat-ID → nicht registriert", !piHalfCfg.tools.telegram_send);
+  check("TELEGRAM: nur Token → registriert (First-Chat-Fix)", !!piHalfCfg.tools.telegram_send && !!piHalfCfg.tools.telegram_pairing_start);
 
   // 3. Beide gesetzt → registriert (Schema hat text-Parameter).
   process.env.TELEGRAM_CHAT_ID = "-100123";

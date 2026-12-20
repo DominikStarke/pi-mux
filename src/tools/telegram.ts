@@ -1,17 +1,21 @@
 // Telegram tools: telegram_send (bestehend, erweitert) + invite-link + pairing.
-// Registered ONLY when TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are present in
-// the environment (graceful degradation, same pattern as web_search — the
-// secrets loader (secrets.ts → mux.env) runs BEFORE tool registration, so
-// the values are live by the time this factory is called).
+// Registered when TELEGRAM_BOT_TOKEN is present (graceful, same pattern as
+// web_search — the secrets loader runs BEFORE tool registration). First-chat
+// limitation fixed: pairing tools register with the token ALONE; send/invite
+// report a configuration error at call time when no target chat is configured
+// (instead of the whole toolset vanishing at registration).
 // The token must NEVER be logged or returned to the model.
 // Shared IO (allowlist/replies/pairing) lives in src/telegram/shared.ts — the
 // SAME module the poller process uses (one implementation, one file format).
+// Bot-API helper (tgApi/getMe) lives in src/telegram/api.ts (reused, no dup).
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   redactSecret, isChatAllowed,
   recordReply, resolveReply, createPairing, confirmPairing,
 } from "../telegram/shared.ts";
 import { generatePairingQr } from "../telegram/qr.ts";
+import { tgApi } from "../telegram/api.ts";
+import { workspaceSpace } from "../telegram/autopair.ts";
 
 /** PURE-ish core: POST to Telegram sendMessage (JSON body). Never throws.
  *  Returns the parsed Telegram response ({ ok, result:{message_id} } on
@@ -50,32 +54,15 @@ export async function sendTelegramMessage(
   }
 }
 
-/** Generic Telegram-Bot-API-POST (invite-link/getMe); never throws, redacted. */
-async function tgApi(token: string, method: string, payload?: any): Promise<any> {
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
-      signal: AbortSignal.timeout(10000),
-    });
-    const data: any = await res.json().catch(() => null);
-    if (!res.ok || !data?.ok) {
-      return { ok: false, error: redactSecret(token, `Telegram API error ${res.status}${data?.description ? `: ${data.description}` : ""}`) };
-    }
-    return data;
-  } catch (e: any) {
-    return { ok: false, error: redactSecret(token, `Telegram request failed: ${String(e?.message || e)}`) };
-  }
-}
+/** Generic Telegram-Bot-API-POST (invite-link/getMe): siehe src/telegram/api.ts
+ *  (eine Implementierung, geteilt — keine Duplikate). */
 
 export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): void {
   // LIVE read at registration time (not frozen as module constants) — the
   // mux.env loader may have populated them after import. Same lesson as
   // BRAVE_API_KEY in tools/web.ts.
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) return; // graceful: without config the tool simply does not exist
+  if (!token) return; // graceful: ohne Token existieren die Tools nicht
 
   // TypeStub-tolerant: Bestands-Tests registrieren mit {Object, String} —
   // optionale Felder fallen dann auf plain zurück statt zu crashen.
@@ -114,7 +101,7 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
         chat = process.env.TELEGRAM_CHAT_ID || null; // Default — per Gate immer allowlisted
       }
       if (!chat) {
-        return { content: [{ type: "text", text: "Telegram send failed: no chat configured." }], details: {} };
+        return { content: [{ type: "text", text: "Telegram send failed: no target chat configured (TELEGRAM_CHAT_ID or allowlisted chat_id)." }], details: {} };
       }
       // reply_to_message_id als sicherer Integer validieren (Telegram erwartet Zahl).
       let replyNum: number | null = null;
@@ -164,7 +151,7 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       } else {
         chat = process.env.TELEGRAM_CHAT_ID || null;
       }
-      if (!chat) return { content: [{ type: "text", text: "Invite link failed: no chat configured." }], details: {} };
+      if (!chat) return { content: [{ type: "text", text: "Invite link failed: no target chat configured (TELEGRAM_CHAT_ID or allowlisted chat_id)." }], details: {} };
       const result = await tgApi(token!, "createChatInviteLink", { chat_id: chat });
       if (!result?.ok) {
         return { content: [{ type: "text", text: `Invite link failed: ${result?.error || "unknown error"} (bot must be admin with invite rights).` }], details: {} };
@@ -227,7 +214,8 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     }),
     async execute(_id, input: any) {
       // Confirm nur über den Pairing-Flow: pending-Entry muss passen; sonst Ablehnung.
-      const r = confirmPairing(cwd(), input?.chat_id);
+      // Erfolg schreibt zusätzlich den Workspace-Pairing-Status (space-Bindung).
+      const r = confirmPairing(cwd(), input?.chat_id, workspaceSpace(cwd()));
       return r.ok
         ? { content: [{ type: "text", text: `Chat ${String(input.chat_id)} allowlisted.` }], details: { ok: true } }
         : { content: [{ type: "text", text: `Pairing confirm failed: ${r.error}.` }], details: {} };

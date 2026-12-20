@@ -18,7 +18,8 @@
  * session_shutdown — gestoppt wird hier NICHTS (kein Stop/Kill).
  */
 import { ensurePoller } from "./runtime.ts";
-import { redactSecret } from "./shared.ts";
+import { redactSecret, onPairingChanged } from "./shared.ts";
+import { pairingWidgetState, pairingWidgetLines, type WidgetState } from "./autopair.ts";
 
 export type PollerStartOutcome = {
   /** true = Poller-Spawn angestoßen (oder bereits laufend). */
@@ -64,4 +65,93 @@ export function startTelegramPoller(cwd: string, opts?: PollerStartOptions): Pol
   // Starter, falsche Signatur) sind ein Fehler, nicht stilles Scheitern.
   if (res?.ok === true) return { ok: true };
   return { ok: false, warning: redactSecret(token, String(res?.error || "Poller-Start fehlgeschlagen (unbekannter Fehler)")) };
+}
+
+// ─── Session-Schritte: Server → Poller → Auto-Pairing (+ pi-Widget) ───────────
+
+export type SessionStepsOpts = {
+  /** Name des aktuellen Agenten (für ROUTE_TO-Prüfung). */
+  agentName?: string;
+  /** true falls der Agent ein parent deklariert (Auto-Pairing nur für elternlose Zielagenten). */
+  hasParent?: boolean;
+  /** Zielagent-Name (Default process.env.TELEGRAM_ROUTE_TO || "orchestrator"). */
+  routeTo?: string;
+  /** TELEGRAM_POLL-Wert (Default process.env). */
+  poll?: string;
+  /** TELEGRAM_AUTO_PAIR-Wert (Default process.env) — "0" = Opt-out. */
+  autoPair?: string;
+  /** Bot-Token (Default process.env.TELEGRAM_BOT_TOKEN). */
+  token?: string;
+  /** Server-Verfügbarkeit (Default: true — der Aufrufer hat ensureServer schon geprüft). */
+  ensureServerImpl?: () => Promise<boolean> | boolean;
+  /** Poller-Start (Default startTelegramPoller) — injizierbar für Tests. */
+  pollerImpl?: (cwd: string) => PollerStartOutcome;
+  /** Widget-Zustand (Default pairingWidgetState) — injizierbar für Tests. */
+  widgetStateImpl?: (cwd: string) => Promise<WidgetState>;
+  /** getUsername-Injection (Tests: kein echtes getMe). */
+  getUsername?: () => Promise<string | null>;
+  notify?: (msg: string, type?: "info" | "warning" | "error") => void;
+  setPairingWidget?: (lines: string[] | undefined) => void;
+};
+
+export type SessionStepsResult = {
+  poller?: PollerStartOutcome;
+  autoPair?: { ran: boolean; skipped?: string; state?: WidgetState };
+  /** Unsubscribe des Pairing-Listeners (session_shutdown). */
+  dispose?: () => void;
+};
+
+/**
+ * Telegram-Session-Schritte in REIHENFOLGE Server → Poller → Auto-Pairing.
+ * Wirft NIE; Fehler werden als Warning gemeldet (Token redigiert). Auto-Pairing
+ * läuft nur wenn: Server ok, Poller aktiv (TELEGRAM_POLL=1), TELEGRAM_AUTO_PAIR≠0,
+ * Agent ist das ROUTE_TO-Ziel (Default orchestrator), Agent hat kein parent und
+ * kein bestätigter Workspace-Chat existiert. Das pi-Widget wird NICHT als
+ * Modellnachricht gesendet, sondern via setPairingWidget (string[]/undefined)
+ * gepflegt; bei Bestätigung (emitPairingChanged) wird es neu gerendert/cleared.
+ */
+export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpts = {}): Promise<SessionStepsResult> {
+  const token = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
+  const routeTo = opts.routeTo ?? process.env.TELEGRAM_ROUTE_TO ?? "orchestrator";
+  const autoPairEnv = opts.autoPair ?? process.env.TELEGRAM_AUTO_PAIR;
+  const notify = opts.notify ?? (() => {});
+  const out: SessionStepsResult = {};
+
+  // 1) Server — ohne ihn wäre die Ingress-Zustellung wirkungslos.
+  let serverOk = true;
+  try { serverOk = (await (opts.ensureServerImpl ?? (async () => true))()) === true; } catch { serverOk = false; }
+  if (!serverOk) {
+    out.autoPair = { ran: false, skipped: "server-nicht-erreichbar" };
+    return out;
+  }
+
+  // 2) Poller (bestehendes Verhalten: Opt-out → komplett still).
+  const poller = (opts.pollerImpl ?? startTelegramPoller)(cwd);
+  out.poller = poller;
+  if (poller.warning) notify(poller.warning, "warning");
+
+  // 3) Auto-Pairing — nur NACH erfolgreichem Poller-Start und nur für das
+  //    elternlose ROUTE_TO-Ziel; niemals session_start kippen, Token nie loggen.
+  try {
+    if (poller.skipped || poller.ok !== true) { out.autoPair = { ran: false, skipped: "poller-nicht-aktiv" }; return out; }
+    if (autoPairEnv === "0") { out.autoPair = { ran: false, skipped: "opt-out" }; return out; }
+    if (!token) { out.autoPair = { ran: false, skipped: "kein-token" }; return out; }
+    if ((opts.agentName ?? "") !== routeTo) { out.autoPair = { ran: false, skipped: "falscher-agent" }; return out; }
+    if (opts.hasParent) { out.autoPair = { ran: false, skipped: "parent-deklariert" }; return out; }
+
+    const widgetState = opts.widgetStateImpl ?? ((c: string) => pairingWidgetState(c, { token, getUsername: opts.getUsername }));
+    const render = async () => {
+      const state = await widgetState(cwd);
+      opts.setPairingWidget?.(pairingWidgetLines(state));
+      return state;
+    };
+    const state = await render();
+    out.autoPair = { ran: true, state };
+    // Bestätigung (Tool im selben Prozess) → Widget neu rendern/clear.
+    out.dispose = onPairingChanged(() => { render().catch(() => {}); });
+  } catch (e: any) {
+    out.autoPair = { ran: false, skipped: "fehler" };
+    notify(redactSecret(token, `Auto-Pairing fehlgeschlagen: ${String(e?.message || e)}`), "warning");
+  }
+  return out;
 }
