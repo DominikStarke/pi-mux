@@ -60,6 +60,8 @@ export function startTelegramPoller(cwd: string, opts?: PollerStartOptions): Pol
   } catch (e: any) {
     return { ok: false, warning: redactSecret(token, `Poller-Start fehlgeschlagen: ${e?.message || e}`) };
   }
-  if (!res || res.ok) return { ok: true };
+  // Nur ein ausdrücklich wahres `ok` ist Erfolg: undefined/null/false (kaputter
+  // Starter, falsche Signatur) sind ein Fehler, nicht stilles Scheitern.
+  if (res?.ok === true) return { ok: true };
   return { ok: false, warning: redactSecret(token, String(res?.error || "Poller-Start fehlgeschlagen (unbekannter Fehler)")) };
 }

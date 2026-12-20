@@ -58,6 +58,13 @@ for (const poll of [undefined, "", "0", "true", "yes"]) {
   const r = startTelegramPoller(cwd, { poll: "1", token: TOKEN, ensureImpl: () => ({ ok: false }) });
   check("ERROR: ok:false ohne error → generische warning", r.ok === false && !!r.warning);
 }
+// Regression: ein Starter, der undefined/null/false zurückgibt, ist kein Erfolg
+// (vorher wurde `!res` fälschlich als ok gewertet).
+for (const bad of [undefined, null, false, "ok", 0]) {
+  const r = startTelegramPoller(cwd, { poll: "1", token: TOKEN, ensureImpl: () => bad });
+  check(`INVALID: Starter liefert ${JSON.stringify(bad)} → ok:false + warning`,
+    r.ok === false && !!r.warning && !(r.warning ?? "").includes(TOKEN));
+}
 
 // ─── 5. Exception aus dem Starter wird abgefangen (Start kippt nicht) ───────
 {
