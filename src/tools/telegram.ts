@@ -11,6 +11,7 @@ import {
   redactSecret, isChatAllowed,
   recordReply, resolveReply, createPairing, confirmPairing,
 } from "../telegram/shared.ts";
+import { generatePairingQr } from "../telegram/qr.ts";
 
 /** PURE-ish core: POST to Telegram sendMessage (JSON body). Never throws.
  *  Returns the parsed Telegram response ({ ok, result:{message_id} } on
@@ -190,14 +191,28 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       const me = await tgApi(token!, "getMe");
       const username = me?.ok ? String(me?.result?.username ?? "") : "";
       const link = username ? `https://t.me/${username}?start=${pt}` : null;
+      if (!link) {
+        // getMe-Fehler: wie bisher manuellen Link/Token ausgeben, kein QR.
+        return {
+          content: [{
+            type: "text",
+            text: `Pairing token: ${pt} (gültig bis ${new Date(expiresAt).toISOString()}) — getMe nicht erreichbar, Link manuell bauen: https://t.me/<bot-username>?start=${pt}`,
+          }],
+          details: { ok: true, expires_at: expiresAt, qr_available: false },
+        };
+      }
+      // QR ist OPTIONAL: lokales qrencode (stdin, kein Shell/Netzwerk). Fehlt es
+      // oder schlägt es fehl → Textlink + klare Fallback-Notice; wirft nie.
+      const qr = await generatePairingQr(link);
+      const qrBlock = qr.ok && qr.qr
+        ? `\n\nQR (derselbe Link — enthält den geheimen Token):\n${qr.qr}`
+        : `\n\nQR nicht verfügbar (${qr.error || "qrencode fehlt/fehlgeschlagen"}) — bitte den Textlink oben verwenden.`;
       return {
         content: [{
           type: "text",
-          text: link
-            ? `Pairing link (gültig bis ${new Date(expiresAt).toISOString()}): ${link} — nach dem Bot-Start den Chat mit telegram_pairing_confirm bestätigen.`
-            : `Pairing token: ${pt} (gültig bis ${new Date(expiresAt).toISOString()}) — getMe nicht erreichbar, Link manuell bauen: https://t.me/<bot-username>?start=${pt}`,
+          text: `Pairing link (gültig bis ${new Date(expiresAt).toISOString()}): ${link}${qrBlock} — nach dem Bot-Start den Chat mit telegram_pairing_confirm bestätigen.`,
         }],
-        details: { ok: true, expires_at: expiresAt },
+        details: { ok: true, expires_at: expiresAt, qr_available: !!(qr.ok && qr.qr) },
       };
     },
   });

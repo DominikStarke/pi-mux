@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { recordReply, resolveReply, isChatAllowed, createPairing, consumePairing, markPairingProposed } from "../src/telegram/shared.ts";
+import { setQrRun, generatePairingQr } from "../src/telegram/qr.ts";
 import registerTelegramTools, { sendTelegramMessage } from "../src/tools/telegram.ts";
 
 const REPO = path.resolve(fileURLToPath(import.meta.url), "../..");
@@ -109,6 +110,41 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   r = await pi.tools.telegram_pairing_confirm.execute("t12", { chat_id: "-666" });
   check("TOOLS: pairing_confirm fremder Chat → ablehnen", /no pending/.test(r.content[0].text) && !isChatAllowed(cwd, "-666"));
 
+
+  // ── QR-Ausgabe für pairing_start (lokales qrencode, Runner injizierbar) ──
+  const qrCalls = [];
+  setQrRun(async (cmd, args, opts) => { qrCalls.push({ cmd, args, input: opts?.input }); return { ok: true, output: "█▀█ qr" }; });
+  r = await pi.tools.telegram_pairing_start.execute("t13", {});
+  check("QR: Content trägt QR-Block + Link + Ablaufzeit",
+    /QR \(derselbe Link/.test(r.content[0].text) && r.content[0].text.includes("█▀█ qr") && /gültig bis/.test(r.content[0].text) && r.details?.qr_available === true);
+  const qc = qrCalls[qrCalls.length - 1];
+  check("QR: qrencode ohne Shell; Token NUR via stdin (nicht in argv)",
+    qc?.cmd === "qrencode" && !qc.args.some((a) => /start=|[0-9a-f]{16}/.test(a)) && /\?start=[0-9a-f]{16}/.test(qc?.input ?? ""));
+  setQrRun(async () => ({ ok: false, error: "ENOENT" }));
+  r = await pi.tools.telegram_pairing_start.execute("t14", {});
+  check("QR fallback: Binary fehlt → Textlink + klare Notice, kein QR",
+    /QR nicht verfügbar \(ENOENT\)/.test(r.content[0].text) && /https:\/\/t\.me\/mybot\?start=/.test(r.content[0].text) && !/█/.test(r.content[0].text) && r.details?.qr_available === false);
+  setQrRun(async () => ({ ok: false, error: "timeout after 5000ms" }));
+  r = await pi.tools.telegram_pairing_start.execute("t15", {});
+  check("QR fallback: Timeout → Notice mit Grund", /QR nicht verfügbar \(timeout after 5000ms\)/.test(r.content[0].text) && r.details?.qr_available === false);
+  // getMe-Fehler → manueller Link/Token wie bisher, KEIN ungültiger QR.
+  setQrRun(async () => ({ ok: true, output: "█▀█" }));
+  globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ ok: false, description: "Unauthorized" }) });
+  r = await pi.tools.telegram_pairing_start.execute("t16", {});
+  check("QR: getMe-Fehler → manueller Link/Token, kein QR-Block",
+    /Pairing token:/.test(r.content[0].text) && /manuell bauen/.test(r.content[0].text) && !/QR \(derselbe/.test(r.content[0].text) && r.details?.qr_available === false);
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/getMe")) return { ok: true, json: async () => ({ ok: true, result: { username: "mybot" } }) };
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  // Echter qrencode-Smoke (nur wenn installiert), sonst bewusst übersprungen.
+  setQrRun();
+  if (fs.existsSync("/usr/bin/qrencode") || fs.existsSync("/usr/local/bin/qrencode")) {
+    const real = await generatePairingQr("https://t.me/mybot?start=deadbeefdeadbeef");
+    check("QR smoke (echtes qrencode): mehrzeiliger Output", real.ok === true && real.qr.split("\n").length > 3);
+  } else {
+    check("QR smoke: qrencode nicht installiert → übersprungen", true);
+  }
   // Redaction: Netzwerk-Fehler mit Token in der Message → redigiert.
   globalThis.fetch = async () => { throw new Error(`connect ECONNREFUSED https://api.telegram.org/bot${T}/x`); };
   const redacted = await sendTelegramMessage(T, "-100", "x");

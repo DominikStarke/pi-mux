@@ -87,9 +87,14 @@ like the mux server and is not stopped when a session ends.
   `reply_to_message_id` requires an explicit allowlisted `chat_id` — message ids
   are only unique per chat).
 - **New private chats**: a bot cannot open a chat with a user who never started
-  it. Use `telegram_pairing_start` → send the shown deep link
-  (`https://t.me/<bot>?start=<token>`, valid ~10 min) to the user; after they
-  start the bot, confirm with `telegram_pairing_confirm(<chat_id>)`.
+  it. Use `telegram_pairing_start` → it shows the deep link
+  (`https://t.me/<bot>?start=<token>`, valid ~10 min) **and — if the optional
+  local `qrencode` binary is installed — a scannable QR code of the same link**
+  (QR-Text contains the same secret short-lived token; generation is local,
+  token goes to the binary via stdin only, never argv/network). If `qrencode`
+  is missing or fails, the tool falls back to the plain text link with a clear
+  notice. After the user starts the bot via link/QR, confirm with
+  `telegram_pairing_confirm(<chat_id>)`.
 - **Existing groups/channels**: a bot cannot read a group it was never added to.
   `https://t.me/botinvite/<bot_username>` is the **owner invite link**: the group
   owner uses it to invite up to 10 users into the bot's **private** bot chats — it

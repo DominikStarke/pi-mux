@@ -112,7 +112,7 @@ not exist):
 | `web_search` | Web search (Brave) | [docs/web-search-setup.md](docs/web-search-setup.md) |
 | `telegram_send` | Send a message to the configured Telegram chat | [docs/telegram-setup.md](docs/telegram-setup.md) |
 | `telegram_invite_link` | Create an invite link for an existing allowlisted chat (bot must be admin) | [docs/telegram-setup.md](docs/telegram-setup.md) |
-| `telegram_pairing_start` | Short-lived pairing token + deep link to pair a new private chat | [docs/telegram-setup.md](docs/telegram-setup.md) |
+| `telegram_pairing_start` | Short-lived pairing token + deep link (QR via optional local `qrencode`) to pair a new private chat | [docs/telegram-setup.md](docs/telegram-setup.md) |
 | `telegram_pairing_confirm` | Allowlist a chat proposed via pairing (confirmation is mandatory) | [docs/telegram-setup.md](docs/telegram-setup.md) |
 
 > **Note on `web_fetch`:** it does not call the target site directly — it routes
