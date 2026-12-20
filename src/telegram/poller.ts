@@ -114,30 +114,36 @@ export async function pollTelegramUpdates(opts: {
 
     const text = String(m.text ?? m.caption ?? "");
 
-    // Pairing-Ausnahme: NUR /start <token> aus NICHT erlaubtem Chat + gültigem Entry.
-    if (!isChatAllowed(opts.cwd, chatId)) {
-      const sm = /^\/start(?:@\w+)?\s+(\S+)/.exec(text);
-      if (sm && peekPairing(opts.cwd, sm[1])) {
-        const proposal =
-          `[Telegram pairing] Chat ${chatId} möchte pairen (Bot wurde mit /start <token> geöffnet). ` +
-          `Mit telegram_pairing_confirm("${chatId}") bestätigen — bis dahin bleibt der Chat verworfen.`;
-        const ok = await postIngress(f, serverUrl, {
-          id: `tg-${uid}`, space, to: routeTo, text: proposal,
-          telegram: { chat_id: chatId, message_id: m.message_id ?? null, is_channel_post: kind.includes("channel") },
-        });
-        if (!ok) {
-          // Token bleibt OFFEN (nicht consumiert) → nächster Durchlauf probiert erneut.
-          res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed (pairing)");
-          return res;
-        }
-        consumePairing(opts.cwd, sm[1]); // erst NACH erfolgreichem Ingress
-        markPairingProposed(opts.cwd, chatId); // pending-Eintrag für confirmPairing
-        nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset;
-        res.processed++; res.delivered++;
-        continue;
+    // Pairing-Ausnahme VOR der Allowlist: ein formal gültiger /start mit
+    // peekPairing-gültigem Token wird für JEDEN Chat als Pairing behandelt —
+    // auch wenn der Chat schon allowlistet ist. Bestätigung bleibt Pflicht
+    // (confirmPairing/Workspace-Bindung): confirmed Chats werden nicht still
+    // umgepairt; Proposal läuft über den selben Ingress-Pfad.
+    const sm = /^\/start(?:@\w+)?\s+(\S+)/.exec(text);
+    if (sm && peekPairing(opts.cwd, sm[1])) {
+      const proposal =
+        `[Telegram pairing] Chat ${chatId} möchte pairen (Bot wurde mit /start <token> geöffnet). ` +
+        `Mit telegram_pairing_confirm("${chatId}") bestätigen — bis dahin bleibt der Chat unverändert.`;
+      const ok = await postIngress(f, serverUrl, {
+        id: `tg-${uid}`, space, to: routeTo, text: proposal,
+        telegram: { chat_id: chatId, message_id: m.message_id ?? null, is_channel_post: kind.includes("channel") },
+      });
+      if (!ok) {
+        // Token bleibt OFFEN (nicht consumiert) → nächster Durchlauf probiert erneut.
+        res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed (pairing)");
+        return res;
       }
+      consumePairing(opts.cwd, sm[1]); // erst NACH erfolgreichem Ingress
+      markPairingProposed(opts.cwd, chatId); // pending-Eintrag für confirmPairing
+      nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset;
+      res.processed++; res.delivered++;
+      continue;
+    }
+
+    if (!isChatAllowed(opts.cwd, chatId)) {
+      // unbekannter Chat ohne gültiges Token → verwerfen (Policy wie bisher).
       res.skipped++;
-      nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset; // unbekannt + kein gültiges Token → verwerfen
+      nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset;
       continue;
     }
 

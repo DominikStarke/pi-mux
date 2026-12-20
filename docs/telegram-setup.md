@@ -94,7 +94,11 @@ like the mux server and is not stopped when a session ends.
   token goes to the binary via stdin only, never argv/network). If `qrencode`
   is missing or fails, the tool falls back to the plain text link with a clear
   notice. After the user starts the bot via link/QR, confirm with
-  `telegram_pairing_confirm(<chat_id>)`.
+  `telegram_pairing_confirm(<chat_id>)`. A valid `/start <token>` is treated as
+  a pairing request for EVERY chat (before the allowlist check) — also for an
+  already-allowlisted chat; confirmation stays mandatory (confirmed chats are
+  never re-paired silently). An allowlisted chat with an invalid/missing token
+  stays a normal message; an unknown chat without a valid token is dropped.
 - **Existing groups/channels**: a bot cannot read a group it was never added to.
   `https://t.me/botinvite/<bot_username>` is the **owner invite link**: the group
   owner uses it to invite up to 10 users into the bot's **private** bot chats — it

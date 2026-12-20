@@ -64,8 +64,14 @@ in `.mux/telegram-allowlist.json`) — niemals automatisch der zuletzt aktive Ch
   erfolgreichem Ingress persistiert (Failure ⇒ Redelivery mit derselben id).
 - **Pairing** (enge Ausnahme VOR der Allowlist): `telegram_pairing_start`
   erzeugt zufälliges kurzlebiges Token (TTL 10 min, `.mux/telegram-pairing.json`);
-  der Poller consumiert das Token ERST nach erfolgreichem Ingress (Retry-sicher).
-  Confirm bleibt Pflicht: `telegram_pairing_confirm(chat_id)`.
+  der Poller behandelt einen formal gültigen `/start <token>` mit gültigem
+  Entry für JEDEN Chat als Pairing — auch wenn der Chat schon allowlistet ist
+  (Bestätigung bleibt Pflicht: confirmPairing/Workspace-Bindung; confirmed
+  Chats werden nicht still umgepairt). Der Poller consumiert das Token ERST
+  nach erfolgreichem Ingress (Retry-sicher). Allowlistete Chats mit
+  ungültigem/fehlendem Token bleiben normale Nachrichten; unbekannte Chats
+  ohne gültiges Token werden verworfen. Confirm bleibt Pflicht:
+  `telegram_pairing_confirm(chat_id)`.
 - **Replies**: geteiltes Mapping `.mux/telegram-replies.json`,
   Schlüssel `chat_id:message_id` (Telegram message_id ist nur pro Chat eindeutig;
   kein Raten über globale IDs). `telegram_send` mit `reply_to_message_id`

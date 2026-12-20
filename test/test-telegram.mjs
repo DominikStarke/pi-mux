@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import {
   allowedChats, isChatAllowed, addChatToAllowlist,
   recordReply, resolveReply,
-  createPairing, peekPairing, consumePairing, confirmPairing,
+  createPairing, peekPairing, consumePairing, confirmPairing, readPairingState,
   inboundFrameText, redactSecret, tokenHash,
 } from "../src/telegram/shared.ts";
 import { pollTelegramUpdates } from "../src/telegram/poller.ts";
@@ -152,6 +152,72 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }), serverUrl: "http://x" });
   check("PAIRING-RUN: falsches Token → skip, kein Ingress", r3.ok && r3.skipped === 1 && r3.delivered === 0);
   check("PAIRING-RUN: gültiges Token bleibt offen", peekPairing(cwd, tk2) === true);
+}
+
+// ─── E2. poller: Pairing-Token VOR der Allowlist (gültiger Token für jeden Chat) ───
+{
+  const cwd = mkCwd();
+  process.env.TELEGRAM_ALLOWED_CHATS = "-100"; // Default-Chat bereits allowlistet
+  const harness = (updates, ingressOk = true) => {
+    const bodies = [];
+    const fetchImpl = async (url, init) => {
+      const u = String(url);
+      if (u.includes("/getUpdates")) return { ok: true, json: async () => ({ ok: true, result: updates }) };
+      bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      return ingressOk ? { ok: true, json: async () => ({ ok: true }) } : { ok: false, json: async () => ({ ok: false }) };
+    };
+    return { bodies, fetchImpl };
+  };
+  const startMsg = (chatId, token, uid) =>
+    ({ update_id: uid, message: { chat: { id: chatId }, from: { id: 1 }, message_id: uid, text: `/start ${token}` } });
+
+  // 1. Allowlisteter Chat + gültiger Token → PROPOSAL (kein normaler Frame) + pending.
+  const { token } = createPairing(cwd);
+  let h = harness([startMsg("-100", token, 20)], true);
+  let r = await pollTelegramUpdates({ cwd, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
+  check("PAIR-ORDER: allowlisteter Chat + gültiger Token → Proposal, kein normaler Frame",
+    r.delivered === 1 && h.bodies[0]?.text?.startsWith("[Telegram pairing]") && !String(h.bodies[0]?.text ?? "").startsWith("[Telegram] chat"));
+  const st = readPairingState(cwd);
+  check("PAIR-ORDER: Proposal → pending + chatId, Token consumiert",
+    st?.pending === true && st?.chatId === "-100" && st?.consumed === true);
+
+  // 2. Confirm bleibt Pflicht: confirmPairing bindet den Workspace-Chat.
+  check("PAIR-ORDER: confirmPairing nach Proposal wirkt", confirmPairing(cwd, "-100", "sp-e2").ok === true);
+
+  // 3. Unbekannter Chat + gültiger Token → Proposal (wie bisher).
+  const cwd2 = mkCwd();
+  const { token: t2 } = createPairing(cwd2);
+  h = harness([startMsg("999", t2, 21)]);
+  r = await pollTelegramUpdates({ cwd: cwd2, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
+  check("PAIR-ORDER: unbekannter Chat + gültiger Token → Proposal", r.delivered === 1 && h.bodies[0]?.text?.startsWith("[Telegram pairing]"));
+
+  // 4. Allowlistet + ungültiger Token → normale Nachricht (Policy wie bisher).
+  const cwd3 = mkCwd();
+  createPairing(cwd3); // gültiger Eintrag existiert, Token matcht aber nicht
+  h = harness([{ update_id: 22, message: { chat: { id: "-100" }, from: { id: 1 }, message_id: 5, text: "/start wrong-token" } }]);
+  r = await pollTelegramUpdates({ cwd: cwd3, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
+  check("PAIR-ORDER: allowlistet + ungültiger Token → normale Nachricht",
+    r.delivered === 1 && String(h.bodies[0]?.text ?? "").startsWith("[Telegram] chat -100"));
+
+  // 5. Unbekannt + ungültiger Token → skip (Policy wie bisher).
+  const cwd4 = mkCwd();
+  createPairing(cwd4);
+  h = harness([{ update_id: 23, message: { chat: { id: "998" }, from: { id: 1 }, message_id: 6, text: "/start wrong-token" } }]);
+  r = await pollTelegramUpdates({ cwd: cwd4, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
+  check("PAIR-ORDER: unbekannt + ungültiger Token → skip", r.delivered === 0 && r.skipped === 1);
+
+  // 6. Ingress-Failure → Token bleibt offen, Offset steht, Retry liefert Proposal.
+  const cwd5 = mkCwd();
+  const { token: t5 } = createPairing(cwd5);
+  h = harness([startMsg("-100", t5, 24)], false);
+  r = await pollTelegramUpdates({ cwd: cwd5, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
+  check("PAIR-ORDER: ingress failure → ok:false, Token offen, Offset 0",
+    r.ok === false && peekPairing(cwd5, t5) === true && r.nextOffset === 0);
+  h = harness([startMsg("-100", t5, 24)], true);
+  r = await pollTelegramUpdates({ cwd: cwd5, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
+  check("PAIR-ORDER: Retry nach Failure → Proposal delivered", r.delivered === 1 && peekPairing(cwd5, t5) === false);
+
+  delete process.env.TELEGRAM_ALLOWED_CHATS;
 }
 
 // ─── F. locks: konkurrierende Starter + Ownership-Verlust ─────────────────────
