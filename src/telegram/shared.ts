@@ -185,6 +185,38 @@ export function consumePairing(cwd: string, token: unknown): boolean {
   return true;
 }
 
+/** Nach erfolgreichem Proposal-Delivery: Entry mit chatId als pending markieren
+ *  (Voraussetzung: Entry wurde consumiert). Confirm prüft genau diesen Stand. */
+export function markPairingProposed(cwd: string, chatId: unknown): boolean {
+  const chat = validChatId(chatId);
+  if (!chat) return false;
+  const file = pairingFile(cwd);
+  const doc = readJson(file);
+  if (!doc || doc.consumed !== true) return false;
+  atomicWrite(file, { ...doc, chatId: chat, pending: true });
+  return true;
+}
+
+/** Confirm: Entry MUSS pending sein und chatId matchen; bestätigt genau EINMAL
+ *  (confirmed-Flag), dann erst addChatToAllowlist. Beliebige/fremde/wiederholte
+ *  Confirms werden abgelehnt. */
+export function confirmPairing(cwd: string, chatId: unknown): { ok: boolean; error?: string } {
+  const chat = validChatId(chatId);
+  if (!chat) return { ok: false, error: "invalid chat_id" };
+  const file = pairingFile(cwd);
+  const doc = readJson(file);
+  if (!doc) return { ok: false, error: "no pending pairing proposal for this chat" };
+  if (doc.confirmed === true && String(doc.chatId ?? "") === chat) {
+    return { ok: false, error: "pairing already confirmed" };
+  }
+  if (doc.pending !== true || String(doc.chatId ?? "") !== chat) {
+    return { ok: false, error: "no pending pairing proposal for this chat" };
+  }
+  atomicWrite(file, { ...doc, pending: false, confirmed: true });
+  addChatToAllowlist(cwd, chat);
+  return { ok: true };
+}
+
 // ─── Inbound-Text für das Modell (Kontext Pflicht) ───────────────────────────
 
 /** Buildet den Anzeigetext einer eingehenden Telegram-Nachricht: immer

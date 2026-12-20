@@ -18,7 +18,7 @@ import * as path from "node:path";
 import { computeSpaceId } from "../message/session.ts";
 import {
   redactSecret, isChatAllowed,
-  recordReply, peekPairing, consumePairing, inboundFrameText,
+  recordReply, peekPairing, consumePairing, markPairingProposed, inboundFrameText,
 } from "./shared.ts";
 
 // ─── Offset („nächster zu liefernder update_id") ─────────────────────────────
@@ -131,6 +131,7 @@ export async function pollTelegramUpdates(opts: {
           return res;
         }
         consumePairing(opts.cwd, sm[1]); // erst NACH erfolgreichem Ingress
+        markPairingProposed(opts.cwd, chatId); // pending-Eintrag für confirmPairing
         nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset;
         res.processed++; res.delivered++;
         continue;

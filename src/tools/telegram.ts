@@ -8,8 +8,8 @@
 // SAME module the poller process uses (one implementation, one file format).
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
-  redactSecret, isChatAllowed, addChatToAllowlist,
-  recordReply, resolveReply, createPairing,
+  redactSecret, isChatAllowed,
+  recordReply, resolveReply, createPairing, confirmPairing,
 } from "../telegram/shared.ts";
 
 /** PURE-ish core: POST to Telegram sendMessage (JSON body). Never throws.
@@ -25,9 +25,11 @@ export async function sendTelegramMessage(
   try {
     const body: any = { chat_id: chatId, text };
     // Optional-Feld NUR wenn gesetzt — die Call-Form {chat_id, text} bleibt
-    // identisch (Bestands-Tests prüfen exakt diesen Body).
-    if (opts?.reply_to_message_id != null && String(opts.reply_to_message_id) !== "") {
-      body.reply_to_message_id = String(opts.reply_to_message_id);
+    // identisch (Bestands-Tests prüfen exakt diesen Body). reply_to_message_id
+    // wird als JSON-NUMBER (sicherer Integer) gesendet, nie als String.
+    if (opts?.reply_to_message_id != null) {
+      const n = Number(opts.reply_to_message_id);
+      if (Number.isSafeInteger(n)) body.reply_to_message_id = n;
     }
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
@@ -113,10 +115,18 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       if (!chat) {
         return { content: [{ type: "text", text: "Telegram send failed: no chat configured." }], details: {} };
       }
-      if (replyTo && !resolveReply(cwd(), chat, replyTo)) {
-        return { content: [{ type: "text", text: `Telegram send failed: unknown reply_to_message_id ${replyTo} in chat ${chat} (mapping expired or never seen).` }], details: {} };
+      // reply_to_message_id als sicherer Integer validieren (Telegram erwartet Zahl).
+      let replyNum: number | null = null;
+      if (replyTo) {
+        replyNum = Number(replyTo);
+        if (!Number.isSafeInteger(replyNum)) {
+          return { content: [{ type: "text", text: `Telegram send failed: reply_to_message_id must be a safe integer.` }], details: {} };
+        }
+        if (!resolveReply(cwd(), chat, String(replyNum))) {
+          return { content: [{ type: "text", text: `Telegram send failed: unknown reply_to_message_id ${replyNum} in chat ${chat} (mapping expired or never seen).` }], details: {} };
+        }
       }
-      const result = await sendTelegramMessage(token!, chat, text, replyTo ? { reply_to_message_id: replyTo } : undefined);
+      const result = await sendTelegramMessage(token!, chat, text, replyNum != null ? { reply_to_message_id: replyNum } : undefined);
       if (!result?.ok) {
         // error never contains the token (sendTelegramMessage guarantees that)
         return { content: [{ type: "text", text: `Telegram send failed: ${result?.error || "unknown error"}` }], details: {} };
@@ -201,7 +211,8 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       chat_id: Type.String({ description: "The chat id from the pairing proposal" }),
     }),
     async execute(_id, input: any) {
-      const r = addChatToAllowlist(cwd(), input?.chat_id);
+      // Confirm nur über den Pairing-Flow: pending-Entry muss passen; sonst Ablehnung.
+      const r = confirmPairing(cwd(), input?.chat_id);
       return r.ok
         ? { content: [{ type: "text", text: `Chat ${String(input.chat_id)} allowlisted.` }], details: { ok: true } }
         : { content: [{ type: "text", text: `Pairing confirm failed: ${r.error}.` }], details: {} };

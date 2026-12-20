@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { recordReply, resolveReply, isChatAllowed } from "../src/telegram/shared.ts";
+import { recordReply, resolveReply, isChatAllowed, createPairing, consumePairing, markPairingProposed } from "../src/telegram/shared.ts";
 import registerTelegramTools, { sendTelegramMessage } from "../src/tools/telegram.ts";
 
 const REPO = path.resolve(fileURLToPath(import.meta.url), "../..");
@@ -67,7 +67,11 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   recordReply(cwd, "-100", "10");
   calls = 0;
   r = await pi.tools.telegram_send.execute("t5", { text: "hi", chat_id: "-100", reply_to_message_id: "10" });
-  check("TOOLS: reply_to mit Mapping → Send", r.details?.ok === true && JSON.parse(lastBody).reply_to_message_id === "10" && calls === 1);
+  check("TOOLS: reply_to mit Mapping → Send (JSON number)", r.details?.ok === true && typeof JSON.parse(lastBody).reply_to_message_id === "number" && JSON.parse(lastBody).reply_to_message_id === 10 && calls === 1);
+  // reply_to als Nicht-Integer → Fehler vor dem Send.
+  calls = 0;
+  r = await pi.tools.telegram_send.execute("t5b", { text: "hi", chat_id: "-100", reply_to_message_id: "abc" });
+  check("TOOLS: reply_to Nicht-Integer → Fehler ohne Send", /safe integer/.test(r.content[0].text) && calls === 0);
   check("TOOLS: ausgehende message_id im Mapping", resolveReply(cwd, "-100", "77") === "-100");
 
   // sendTelegramMessage-Call-Form ohne opts unverändert ({chat_id, text}).
@@ -86,11 +90,24 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
     return { ok: true, json: async () => ({ ok: true }) };
   };
 
-  // Pairing-Flow: start → confirm → allowlist.
-  r = await pi.tools.telegram_pairing_start.execute("t8", {});
-  check("TOOLS: pairing_start → Deep-Link mit Token", /https:\/\/t\.me\/mybot\?start=[0-9a-f]+/.test(r.content[0].text));
+  // Pairing-Flow (gehärtet): start → Proposal- Simulation → Confirm.
+  const startRes = await pi.tools.telegram_pairing_start.execute("t8", {});
+  check("TOOLS: pairing_start → Deep-Link mit Token", /https:\/\/t\.me\/mybot\?start=([0-9a-f]+)/.test(startRes.content[0].text));
+  // Confirm OHNE pending Proposal → Ablehnung (keine beliebigen IDs).
   r = await pi.tools.telegram_pairing_confirm.execute("t9", { chat_id: "-555" });
-  check("TOOLS: pairing_confirm → allowlisted", r.details?.ok === true && isChatAllowed(cwd, "-555"));
+  check("TOOLS: pairing_confirm ohne pending → ablehnen", /no pending/.test(r.content[0].text) && !isChatAllowed(cwd, "-555"));
+  // Proposal simulieren (Poller: Token consumiert + pending markiert) → Confirm wirkt.
+  const ptok = /start=([0-9a-f]+)/.exec(startRes.content[0].text)?.[1];
+  consumePairing(cwd, ptok ?? "");
+  markPairingProposed(cwd, "-555");
+  r = await pi.tools.telegram_pairing_confirm.execute("t10", { chat_id: "-555" });
+  check("TOOLS: pairing_confirm mit pending → allowlisted", r.details?.ok === true && isChatAllowed(cwd, "-555"));
+  // Wiederholter Confirm → Ablehnung (genau einmal).
+  r = await pi.tools.telegram_pairing_confirm.execute("t11", { chat_id: "-555" });
+  check("TOOLS: pairing_confirm doppelt → ablehnen", /already confirmed/.test(r.content[0].text));
+  // Fremder Chat (kein pending-Eintrag) → Ablehnung.
+  r = await pi.tools.telegram_pairing_confirm.execute("t12", { chat_id: "-666" });
+  check("TOOLS: pairing_confirm fremder Chat → ablehnen", /no pending/.test(r.content[0].text) && !isChatAllowed(cwd, "-666"));
 
   // Redaction: Netzwerk-Fehler mit Token in der Message → redigiert.
   globalThis.fetch = async () => { throw new Error(`connect ECONNREFUSED https://api.telegram.org/bot${T}/x`); };

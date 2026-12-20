@@ -13,11 +13,11 @@ import { fileURLToPath } from "node:url";
 import {
   allowedChats, isChatAllowed, addChatToAllowlist,
   recordReply, resolveReply,
-  createPairing, peekPairing, consumePairing,
+  createPairing, peekPairing, consumePairing, confirmPairing,
   inboundFrameText, redactSecret, tokenHash,
 } from "../src/telegram/shared.ts";
 import { pollTelegramUpdates } from "../src/telegram/poller.ts";
-import { ensurePoller } from "../src/telegram/runtime.ts";
+import { ensurePoller, assumeOwnership } from "../src/telegram/runtime.ts";
 import { acquireLock, refreshLockIfOwner, readLock } from "../src/telegram/lock.ts";
 
 
@@ -137,6 +137,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const r2 = await pollTelegramUpdates({ cwd, token: "T", fetchImpl: okFetch, serverUrl: "http://x" });
   check("PAIRING-RUN: Retry liefert Proposal", r2.ok && r2.delivered === 1 && /pairing/i.test(sentProposal) && sentProposal.includes("999"));
   check("PAIRING-RUN: Token nach Erfolg consumiert", peekPairing(cwd, token) === false);
+  const pdoc = JSON.parse(fs.readFileSync(path.join(cwd, ".mux/telegram-pairing.json"), "utf8"));
+  check("PAIRING-RUN: Proposal markiert pending+chatId", pdoc.pending === true && pdoc.chatId === "999");
+  check("PAIRING-RUN: confirmPairing genau einmal + chat-gebunden",
+    confirmPairing(cwd, "999").ok === true && confirmPairing(cwd, "999").ok === false && confirmPairing(cwd, "998").ok === false);
 
   // Falsches Token aus unbekanntem Chat → verworfen, Pairing unangetastet.
   const { token: tk2 } = createPairing(cwd);
@@ -188,6 +192,36 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const res = ensurePoller(cwd, { lockDir, pidAlive: (p) => p === 54321 });
   check("ENSURE: fremder Workspace hält Token → Fehlerdiagnose", res.ok === false && /Workspace/.test(res.error ?? ""));
   check("ENSURE: eigener lokaler Lock bei Diagnose freigegeben", !fs.existsSync(path.join(cwd, ".mux/telegram-poller.lock")));
+  // same-cwd: global von fremdem lebendem Holder gehalten + local missing →
+  // already UND eigenen lokalen Lock wieder freigeben (Child behält Ownership).
+  const cwd2 = mkCwd();
+  fs.mkdirSync(path.join(cwd2, ".mux"), { recursive: true });
+  process.env.TELEGRAM_BOT_TOKEN = "TESTTOKEN2";
+  fs.writeFileSync(path.join(lockDir, `${tokenHash("TESTTOKEN2")}.lock`), JSON.stringify({ pid: 424242, ts: Date.now(), cwd: path.resolve(cwd2), role: "starter" }));
+  const res2 = ensurePoller(cwd2, { lockDir, pidAlive: () => true });
+  check("ENSURE: same-cwd global held + local missing → already", res2.ok === true && res2.already === true);
+  check("ENSURE: same-cwd → eigener lokaler Lock freigegeben", !fs.existsSync(path.join(cwd2, ".mux/telegram-poller.lock")));
+  // Spawn-Fehler → BEIDE Locks aufgeräumt.
+  const cwd3 = mkCwd();
+  process.env.TELEGRAM_BOT_TOKEN = "TESTTOKEN3";
+  const res3 = ensurePoller(cwd3, { lockDir, spawnImpl: () => { throw new Error("boom"); } });
+  check("ENSURE: spawn failure → ok:false", res3.ok === false);
+  check("ENSURE: spawn failure → beide Locks aufgeräumt",
+    !fs.existsSync(path.join(cwd3, ".mux/telegram-poller.lock")) && !fs.existsSync(path.join(lockDir, `${tokenHash("TESTTOKEN3")}.lock`)));
+  // assumeOwnership: Handoff NUR bei ausdrücklich als starter markiertem Lock.
+  const cwd4 = mkCwd();
+  const sleeper = spawn("sleep", ["5"]);
+  process.chdir(cwd4);
+  fs.mkdirSync(path.join(cwd4, ".mux"), { recursive: true });
+  const lf = path.join(cwd4, ".mux/manual.lock");
+  fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd4), role: "poller" }));
+  check("LOCKS: same-cwd manual starter (role poller) → kein Handoff", assumeOwnership(lf) === false);
+  fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd4), role: "starter" }));
+  check("LOCKS: same-cwd starter lock → Handoff", assumeOwnership(lf) === true);
+  const own = JSON.parse(fs.readFileSync(lf, "utf8"));
+  check("LOCKS: Handoff schreibt eigenen Pid + role poller", own.pid === process.pid && own.role === "poller");
+  sleeper.kill();
+  process.chdir(REPO);
   if (saved.poll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = saved.poll;
   if (saved.tok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = saved.tok;
 }
