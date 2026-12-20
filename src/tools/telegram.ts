@@ -1,33 +1,68 @@
-// Telegram send tool: posts a message to the configured Telegram chat.
+// Telegram tools: telegram_send (bestehend, erweitert) + invite-link + pairing.
 // Registered ONLY when TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are present in
 // the environment (graceful degradation, same pattern as web_search — the
 // secrets loader (secrets.ts → mux.env) runs BEFORE tool registration, so
 // the values are live by the time this factory is called).
 // The token must NEVER be logged or returned to the model.
+// Shared IO (allowlist/replies/pairing) lives in src/telegram/shared.ts — the
+// SAME module the poller process uses (one implementation, one file format).
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  redactSecret, isChatAllowed, addChatToAllowlist,
+  recordReply, resolveReply, createPairing,
+} from "../telegram/shared.ts";
 
 /** PURE-ish core: POST to Telegram sendMessage (JSON body). Never throws.
  *  Returns the parsed Telegram response ({ ok, result:{message_id} } on
  *  success) or { ok:false, error } — the token stays out of any returned
  *  string (only the path is built, never echoed). */
-export async function sendTelegramMessage(token: string, chatId: string, text: string): Promise<any> {
+export async function sendTelegramMessage(
+  token: string,
+  chatId: string,
+  text: string,
+  opts?: { reply_to_message_id?: string | number },
+): Promise<any> {
   try {
+    const body: any = { chat_id: chatId, text };
+    // Optional-Feld NUR wenn gesetzt — die Call-Form {chat_id, text} bleibt
+    // identisch (Bestands-Tests prüfen exakt diesen Body).
+    if (opts?.reply_to_message_id != null && String(opts.reply_to_message_id) !== "") {
+      body.reply_to_message_id = String(opts.reply_to_message_id);
+    }
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
     const data: any = await res.json().catch(() => null);
     if (!res.ok || !data?.ok) {
-      return { ok: false, error: `Telegram API error ${res.status}${data?.description ? `: ${data.description}` : ""}` };
+      return { ok: false, error: redactSecret(token, `Telegram API error ${res.status}${data?.description ? `: ${data.description}` : ""}`) };
     }
     return data;
   } catch (e: any) {
     const msg = String(e?.message || e);
     // Defensive: never let the token leak via error messages (URL host parts).
-    const redacted = token ? msg.split(token).join("[redacted]") : msg;
-    return { ok: false, error: `Telegram request failed: ${redacted}` };
+    return { ok: false, error: redactSecret(token, `Telegram request failed: ${msg}`) };
+  }
+}
+
+/** Generic Telegram-Bot-API-POST (invite-link/getMe); never throws, redacted. */
+async function tgApi(token: string, method: string, payload?: any): Promise<any> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: redactSecret(token, `Telegram API error ${res.status}${data?.description ? `: ${data.description}` : ""}`) };
+    }
+    return data;
+  } catch (e: any) {
+    return { ok: false, error: redactSecret(token, `Telegram request failed: ${String(e?.message || e)}`) };
   }
 }
 
@@ -39,26 +74,137 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
   const chatId = process.env.TELEGRAM_CHAT_ID;
   if (!token || !chatId) return; // graceful: without config the tool simply does not exist
 
+  // TypeStub-tolerant: Bestands-Tests registrieren mit {Object, String} —
+  // optionale Felder fallen dann auf plain zurück statt zu crashen.
+  const opt = (s: any) => (Type?.Optional ? Type.Optional(s) : s);
+  const cwd = () => process.cwd();
+
   pi.registerTool({
     name: "telegram_send",
     label: "Telegram Send",
     description:
-      "Send a message to the configured Telegram chat.",
+      "Send a message to the configured Telegram chat (or an allowlisted chat_id). " +
+      "reply_to_message_id requires an explicit allowlisted chat_id (ids are only unique per chat).",
     promptSnippet: "Send a message to the configured Telegram chat",
     parameters: Type?.Object({
       text: Type.String({ description: "The message text to send" }),
+      chat_id: opt(Type?.String({ description: "Optional target chat (must be allowlisted)" })),
+      reply_to_message_id: opt(Type?.String({ description: "Optional Telegram message id to reply to — requires an explicit allowlisted chat_id (resolves within that chat via the shared reply mapping)" })),
     }),
     async execute(_id, input: any) {
       const text = String(input?.text ?? "");
-      const result = await sendTelegramMessage(token, chatId, text);
+      // Chat-Auflösung: explizite chat_id (nur Allowlist) > Default-Chat.
+      // reply_to_message_id erfordert eine explizite, allowlistete chat_id —
+      // Telegram message_id ist nur PRO CHAT eindeutig, über globale IDs wird
+      // nicht geraten.
+      let chat: string | null = null;
+      const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
+      const replyTo = input?.reply_to_message_id != null ? String(input.reply_to_message_id).trim() : "";
+      if (explicit) {
+        if (!isChatAllowed(cwd(), explicit)) {
+          return { content: [{ type: "text", text: `Telegram send failed: chat ${explicit} is not allowlisted (TELEGRAM_ALLOWED_CHATS/TELEGRAM_CHAT_ID/confirmed pairing).` }], details: {} };
+        }
+        chat = explicit;
+      } else if (replyTo) {
+        return { content: [{ type: "text", text: "Telegram send failed: reply_to_message_id requires an explicit allowlisted chat_id (message ids are only unique per chat)." }], details: {} };
+      } else {
+        chat = process.env.TELEGRAM_CHAT_ID || null; // Default — per Gate immer allowlisted
+      }
+      if (!chat) {
+        return { content: [{ type: "text", text: "Telegram send failed: no chat configured." }], details: {} };
+      }
+      if (replyTo && !resolveReply(cwd(), chat, replyTo)) {
+        return { content: [{ type: "text", text: `Telegram send failed: unknown reply_to_message_id ${replyTo} in chat ${chat} (mapping expired or never seen).` }], details: {} };
+      }
+      const result = await sendTelegramMessage(token!, chat, text, replyTo ? { reply_to_message_id: replyTo } : undefined);
       if (!result?.ok) {
         // error never contains the token (sendTelegramMessage guarantees that)
         return { content: [{ type: "text", text: `Telegram send failed: ${result?.error || "unknown error"}` }], details: {} };
       }
+      const sentId = result?.result?.message_id;
+      if (sentId != null) recordReply(cwd(), chat, sentId); // chat-scope Mapping (geteilt mit Poller)
       return {
         content: [{ type: "text", text: "Telegram message sent." }],
-        details: { ok: true, message_id: result?.result?.message_id ?? null },
+        details: { ok: true, message_id: sentId ?? null, chat_id: chat },
       };
+    },
+  });
+
+  // Invite-Link für einen BESTEHENDEN Chat (Bot muss Admin mit passenden
+  // Rechten sein) — nur auf Zuruf (kein automatisches Erzeugen).
+  pi.registerTool({
+    name: "telegram_invite_link",
+    label: "Telegram Invite Link",
+    description:
+      "Create/export an invite link for an existing allowlisted Telegram chat " +
+      "(the bot must be admin there). On demand only.",
+    promptSnippet: "Create an invite link for an existing Telegram chat",
+    parameters: Type?.Object({
+      chat_id: opt(Type?.String({ description: "Optional existing chat (default: TELEGRAM_CHAT_ID); must be allowlisted" })),
+    }),
+    async execute(_id, input: any) {
+      let chat: string | null = null;
+      const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
+      if (explicit) {
+        if (!isChatAllowed(cwd(), explicit)) {
+          return { content: [{ type: "text", text: `Invite link failed: chat ${explicit} is not allowlisted.` }], details: {} };
+        }
+        chat = explicit;
+      } else {
+        chat = process.env.TELEGRAM_CHAT_ID || null;
+      }
+      if (!chat) return { content: [{ type: "text", text: "Invite link failed: no chat configured." }], details: {} };
+      const result = await tgApi(token!, "createChatInviteLink", { chat_id: chat });
+      if (!result?.ok) {
+        return { content: [{ type: "text", text: `Invite link failed: ${result?.error || "unknown error"} (bot must be admin with invite rights).` }], details: {} };
+      }
+      return {
+        content: [{ type: "text", text: `Invite link for chat ${chat}: ${result?.result?.invite_link ?? "?"}` }],
+        details: { ok: true, invite_link: result?.result?.invite_link ?? null },
+      };
+    },
+  });
+
+  // Pairing: zufälliges kurzlebiges Token; der Poller macht NUR bei gültigem
+  // Token die Ausnahme vor der Allowlist (Proposal). Confirm bleibt Pflicht.
+  pi.registerTool({
+    name: "telegram_pairing_start",
+    label: "Telegram Pairing Start",
+    description:
+      "Create a short-lived pairing token and a deep link (t.me/<bot>?start=<token>). " +
+      "When the user opens it and starts the bot, the poller proposes the chat; confirm with telegram_pairing_confirm.",
+    promptSnippet: "Start Telegram chat pairing (deep link)",
+    parameters: Type?.Object({}),
+    async execute(_id, _input: any) {
+      const { token: pt, expiresAt } = createPairing(cwd());
+      const me = await tgApi(token!, "getMe");
+      const username = me?.ok ? String(me?.result?.username ?? "") : "";
+      const link = username ? `https://t.me/${username}?start=${pt}` : null;
+      return {
+        content: [{
+          type: "text",
+          text: link
+            ? `Pairing link (gültig bis ${new Date(expiresAt).toISOString()}): ${link} — nach dem Bot-Start den Chat mit telegram_pairing_confirm bestätigen.`
+            : `Pairing token: ${pt} (gültig bis ${new Date(expiresAt).toISOString()}) — getMe nicht erreichbar, Link manuell bauen: https://t.me/<bot-username>?start=${pt}`,
+        }],
+        details: { ok: true, expires_at: expiresAt },
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "telegram_pairing_confirm",
+    label: "Telegram Pairing Confirm",
+    description: "Allowlist a Telegram chat that was proposed via pairing (confirm is mandatory).",
+    promptSnippet: "Confirm a Telegram pairing proposal (allowlist the chat)",
+    parameters: Type?.Object({
+      chat_id: Type.String({ description: "The chat id from the pairing proposal" }),
+    }),
+    async execute(_id, input: any) {
+      const r = addChatToAllowlist(cwd(), input?.chat_id);
+      return r.ok
+        ? { content: [{ type: "text", text: `Chat ${String(input.chat_id)} allowlisted.` }], details: { ok: true } }
+        : { content: [{ type: "text", text: `Pairing confirm failed: ${r.error}.` }], details: {} };
     },
   });
 }
