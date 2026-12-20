@@ -14,6 +14,9 @@ tools:
   - load_handoff
   - list_handoffs
   - telegram_send
+  - telegram_invite_link
+  - telegram_pairing_start
+  - telegram_pairing_confirm
 prompt: |
   # Role: orchestrator
 

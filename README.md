@@ -111,6 +111,9 @@ not exist):
 | `web_fetch` | Fetch a URL as readable text (Jina Reader) | none — works out of the box |
 | `web_search` | Web search (Brave) | [docs/web-search-setup.md](docs/web-search-setup.md) |
 | `telegram_send` | Send a message to the configured Telegram chat | [docs/telegram-setup.md](docs/telegram-setup.md) |
+| `telegram_invite_link` | Create an invite link for an existing allowlisted chat (bot must be admin) | [docs/telegram-setup.md](docs/telegram-setup.md) |
+| `telegram_pairing_start` | Short-lived pairing token + deep link to pair a new private chat | [docs/telegram-setup.md](docs/telegram-setup.md) |
+| `telegram_pairing_confirm` | Allowlist a chat proposed via pairing (confirmation is mandatory) | [docs/telegram-setup.md](docs/telegram-setup.md) |
 
 > **Note on `web_fetch`:** it does not call the target site directly — it routes
 > the URL through the **Jina Reader** service (`r.jina.ai`), which handles bot
@@ -127,6 +130,27 @@ win (CI/CLI special cases). No shell export needed; other programs cannot see th
 key. If the file or the key is missing, the affected tool simply does not register
 (`web_fetch` works regardless). For the Telegram bot setup (BotFather → token →
 chat id), see [docs/telegram-setup.md](docs/telegram-setup.md).
+
+### Telegram inbound (optional)
+
+Receiving is **opt-in** and off by default. Add to `~/.pi/agent/mux.env`:
+
+```
+TELEGRAM_POLL=1                      # start the inbound poller with the agent session
+TELEGRAM_ALLOWED_CHATS=-100123       # additional allowed chats (comma separated)
+TELEGRAM_ROUTE_TO=orchestrator       # inbound target agent (default: orchestrator)
+```
+
+With `TELEGRAM_POLL=1` the poller starts after the mux server is up, runs
+workspace-wide and detached (like the mux server) and keeps running past the
+end of a session. Without the variable nothing starts and nothing is reported.
+Routing goes through the existing delivery pipeline, so the space and family
+filters apply: `TELEGRAM_ROUTE_TO` must name an agent **without** a `parent`
+(the default `orchestrator` qualifies; a child agent would be rejected).
+
+> **After updating pi-mux:** restart the already running mux server (it is
+> shared per workspace) so the new ingress route is active — otherwise the
+> poller's deliveries have nowhere to go.
 
 ## Documentation
 

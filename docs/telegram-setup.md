@@ -54,14 +54,31 @@ tools:
 
 ## 5. Start the agent
 `MUX_AGENT=orchestrator.yaml pi` — the tools register at extension load.
-The inbound poller starts separately (`ensurePoller`, opt-in via `TELEGRAM_POLL=1`);
-until it is wired into the extension lifecycle, set the env and restart the agent.
+The inbound poller starts **with the agent session**: after the mux server is
+confirmed reachable, the extension starts it when `TELEGRAM_POLL=1` is set
+(`startTelegramPoller` → `ensurePoller`, detached). It then lives workspace-wide
+like the mux server and is not stopped when a session ends.
 
-> **One poller per token:** the poller holds a local lock per workspace and a
-> global lock per bot token. If another workspace already polls the same token,
-> the start refuses with an explicit diagnostic — stop the other workspace or use
-> a separate token. (getUpdates and webhooks are mutually exclusive; polling is
-> the only mode for now.)
+> **Restart needed after an update:** the poller delivers via the shared mux
+> server's ingress route (`POST /ingress/telegram`). An update adds/changes that
+> route, so **restart the already running mux server** (e.g. delete/stop the old
+> process so the next session starts it fresh) — otherwise deliveries have
+> nowhere to go. Agent restart alone is not enough.
+
+> **One poller per token, per machine:** the poller holds a local lock per
+> workspace and a global lock per bot token **on this machine** (the global lock
+> directory is under `$HOME`). Two machines polling the same token are therefore
+> NOT detected by the lock — `getUpdates` is exclusive anyway, so use a separate
+> token per machine. If another workspace on the same machine already polls the
+> token, the start refuses with an explicit diagnostic — stop the other workspace
+> or use a separate token. (getUpdates and webhooks are mutually exclusive;
+> polling is the only mode for now.)
+
+> **Routing target:** inbound messages go through the normal delivery pipeline
+> with space **and family** filter. An agent whose def declares `parent:` is
+> therefore unreachable from Telegram (explicit `403`, never a silent drop) —
+> `TELEGRAM_ROUTE_TO` must point at a parent-less agent; the default
+> `orchestrator` qualifies.
 
 ## Inbound replies & pairing
 - Incoming messages arrive at the routed agent (default `orchestrator`) as
@@ -73,11 +90,17 @@ until it is wired into the extension lifecycle, set the env and restart the agen
   it. Use `telegram_pairing_start` → send the shown deep link
   (`https://t.me/<bot>?start=<token>`, valid ~10 min) to the user; after they
   start the bot, confirm with `telegram_pairing_confirm(<chat_id>)`.
-- **Existing groups/channels**: to invite the bot to a group, the group owner
-  uses the bot invite link `https://t.me/botinvite/<bot_username>` (separate from
-  `?startgroup`/`?startchannel` group/channel links). The bot must be admin with
-  invite rights to share invite links of an existing chat (`telegram_invite_link`,
-  on demand only).
+- **Existing groups/channels**: a bot cannot read a group it was never added to.
+  `https://t.me/botinvite/<bot_username>` is the **owner invite link**: the group
+  owner uses it to invite up to 10 users into the bot's **private** bot chats — it
+  is NOT "invite the bot to a group". To add the bot itself to a group/channel the
+  owner must use the group/channel start links (`https://t.me/<bot>?startgroup=…`
+  / `?startchannel=…`) or add it as admin via the group settings. Once the bot is
+  in the group, `telegram_invite_link` creates invite links **for users to an
+  existing chat** (bot must be admin with invite rights, on demand only).
+  Owner-invited chats still have to be **allowlisted explicitly** — either via
+  `TELEGRAM_ALLOWED_CHATS`/`TELEGRAM_CHAT_ID` or by confirming the chat with
+  `telegram_pairing_confirm`; being a member of the chat is never enough.
 
 > **Note:** tools register at extension load (factory), not per `/reload`.
 > After adding tools to a def, start the agent fresh (or `/new`) —

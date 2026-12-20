@@ -23,6 +23,7 @@ import { statusUpsert, statusRemove } from "./status.ts";
 import { readContextUsage } from "./context-usage.ts";
 import registerWebTools from "./tools/web.ts";
 import registerTelegramTools from "./tools/telegram.ts";
+import { startTelegramPoller } from "./telegram/integration.ts";
 import { stripMuxReplyNote } from "./message.ts";
 import {
   ensureServer,
@@ -224,6 +225,16 @@ export default function (pi: ExtensionAPI) {
       ctx.ui.notify(`mux: server (${muxUrl()}) not reachable — log: ${cwd}/.mux/server.log`, "error");
       return; // No server means no receiving, but the session file exists.
     }
+
+    // 3b. Telegram-Poller (NUR Opt-in `TELEGRAM_POLL=1`) — bewusst NACH dem
+    //     ensureServer-Erfolg: der Poller liefert über die Server-Ingress-Route
+    //     ein, ohne laufenden Server wäre die Zustellung wirkungslos. Bei Opt-out
+    //     passiert nichts (komplett still). Fehler/Exceptions werden als Warning
+    //     gemeldet (Token redigiert) und kippen den Start NICHT. Der Poller lebt
+    //     wie der Server workspace-weit detached weiter und wird bei
+    //     session_shutdown NICHT gestoppt.
+    const tg = startTelegramPoller(cwd);
+    if (tg.warning) ctx.ui.notify(`mux: ${tg.warning}`, "warning");
 
     // 4. Start receiving (tools are already registered).
     state = { active: true, runBusy: false };
