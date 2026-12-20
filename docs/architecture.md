@@ -13,7 +13,7 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | `server.ts` | Communication server (Node built-ins only; `node server.ts` runs directly) |
 | `agent-def.ts` | Minimal YAML parser for agent definitions (no dependencies, standalone testable) |
 | `status.ts` | Status presence in `<cwd>/.mux/status.json` (idle/busy + short task line) |
-| `context-usage.ts` | Kontextauslastung-Helper (reine Funktionen): `readContextUsage(ctx)` liest pi's `ctx.getContextUsage()` (Validierung, keine Eigen-Schätzung), `isStaleUsage` (>15 min), `formatContextUsage` → `[ctx …]`-Anzeige für list_agents; wirft nie |
+| `context-usage.ts` | Kontextauslastung-Helper (reine Funktionen): `readContextUsage(ctx)` liest pi's `ctx.getContextUsage()` (Validierung, keine Eigen-Schätzung), `isStaleUsage` (>15 min), `formatContextUsage(meta, stale?)` → `[ctx …]`-Anzeige für list_agents — ältere Werte bleiben als letzter bekannter Wert mit `· stale` (`CONTEXT_USAGE_STALE_MARKER`) sichtbar; wirft nie |
 | `handoffs.ts` | Handoff notes per task in `<cwd>/.mux/handoffs/<task>.md` (pure fs/path functions) |
 | `tools/web.ts` | Web tools: `web_fetch` (Jina Reader, no key) + `web_search` (Brave, only with `BRAVE_API_KEY`) |
 | `tools/telegram.ts` | Telegram tools: `telegram_send`, `telegram_invite_link`, `telegram_pairing_start`, `telegram_pairing_confirm` (registrieren ab `TELEGRAM_BOT_TOKEN`; First-Chat-Fix: send/invite melden Konfigurationsfehler beim Call, ohne Ziel-Chat konfiguriert) |
