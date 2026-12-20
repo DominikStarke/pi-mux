@@ -1,72 +1,95 @@
-# Spec: telegram_send tool
+# Spec: Telegram-Tools + Inbound-Bridge (MVP Phase 1)
 
-Let an agent notify the user (Dominik) via a Telegram bot. Outbound only
-(send); a reply-from-Telegram path would need a poller/webhook and is out of
-scope. Per-agent like the web tools: registered only when configured, and
-filtered through the agent def's `tools:` list.
+Agents können dem User über einen Telegram-Bot schreiben (outbound) und
+empfangen seine Nachrichten (inbound via Polling), antworten mit Reply-Context,
+teilen Invite-Links bestehender Chats und koppeln neue private Chats per
+Deep-Link. Discord ist NICHT Teil dieses Umfangs.
+
+## Architektur — zwei Ebenen, ein Lieferweg
+
+- **Tool-Ebene** (`src/tools/telegram.ts`, Extension-Prozess): `telegram_send`
+  (bestehend, erweitert), `telegram_invite_link`, `telegram_pairing_start`,
+  `telegram_pairing_confirm`. Registrierung UNVERÄNDERT geate: nur wenn
+  `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` gesetzt (graceful, wie web_search).
+- **Poller-Ebene** (`src/telegram/poller.ts`, separater detached Prozess):
+  `getUpdates`-Longpoll, Offset-Persistenz, Allowlist/Pairing-Prüfung,
+  Lieferung per `POST /ingress/telegram` an den laufenden mux-Server.
+- **Server-Ebene** (`src/server.ts` + `src/telegram/ingress.ts`): Ingress-Route
+  gibt externe Nachrichten DIREKT in die bestehende Delivery-Pipeline
+  (resolveTarget mit Space- + Family-Filter, Offline → Outbox, Dedup via
+  deterministischer id `tg-<update_id>` + seen-ring beim Client).
+
+### Warum der Poller ein eigener Prozess ist (Ownership)
+
+`ensureServer()` nutzt einen GLOBALEN Host/Port (Default 9417) und übernimmt
+einen bereits gesunden Server — der Server ist daher NICHT zuverlässig pro
+Workspace. Der Poller lebt deshalb eigenständig:
+
+- **Lokaler Lock** `<cwd>/.mux/telegram-poller.lock` (atomar, O_EXCL): ein
+  Poller pro Workspace; konkurrierende Starter verlieren klar.
+- **Globaler Lock** `$HOME/.mux/telegram/<token-hash>.lock`: ein Poller pro
+  Bot-Token. Hält ein fremder lebender Poller (anderer Workspace), verweigert
+  der Start mit expliziter Diagnose — stilles Konkurren um getUpdates ist
+  ausgeschlossen. Cross-Machine-Kollision bleibt dokumentierte Limitation.
+- Der Child-Prozess übernimmt die Ownership per Handoff und prüft sie vor jedem
+  Refresh; Ownership-Verlust ⇒ Exit.
+
+`ensurePoller(cwd, opts)` ist exportiert, wird aber ERST bei zentraler
+index-Integration verdrahtet (Opt-in `TELEGRAM_POLL=1`).
 
 ## Config (secrets, ~/.pi/agent/mux.env)
 
-Setup walkthrough: [docs/telegram-setup.md](telegram-setup.md).
 ```
-TELEGRAM_BOT_TOKEN=<bot token from @BotFather>
-TELEGRAM_CHAT_ID=<target chat id>
+TELEGRAM_BOT_TOKEN=<bot token>          # Pflicht (Tools + Poller)
+TELEGRAM_CHAT_ID=<default chat id>      # Pflicht für Tool-Gate
+TELEGRAM_ALLOWED_CHATS=<id1,id2,...>    # optional, zusätzliche Chats
+TELEGRAM_ROUTE_TO=orchestrator          # optionales Ingress-Ziel (Default orchestrator)
+TELEGRAM_POLL=1                         # Opt-in für den Poller
+TELEGRAM_POLL_INTERVAL_MS               # (reserviert)
 ```
-- Loaded by the existing secrets loader (`secrets.ts → mux.env`) into
-  `process.env` BEFORE tool registration (same pattern as `BRAVE_API_KEY`).
-- The token is a secret: never logged, never returned to the model.
+Allowlist-Regel: nur EXPLIZIT konfigurierte IDs (Env + bestätigte Pairing-Chats
+in `.mux/telegram-allowlist.json`) — niemals automatisch der zuletzt aktive Chat.
 
-## Tool (src/telegram.ts)
-- `registerTelegramTools(pi, Type)` — registered ONCE at extension load
-  (factory), NOT per session_start (same as the other tools; duplicate
-  registration on /reload would be wrong).
-- **Gate**: registers only if BOTH `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
-  are present in the environment at registration time (graceful — without
-  config the tool simply does not exist, like `web_search`).
-- Values are read LIVE at registration (not frozen as module constants) — the
-  BRAVE_API_KEY lesson: the mux.env loader may populate them after import.
-- Input: `{ text: string }`.
-- `sendTelegramMessage(token, chatId, text)` — exported core, fetch-mockable,
-  never throws: POST JSON `{chat_id, text}` to
-  `https://api.telegram.org/bot<token>/sendMessage`, 10s timeout. Success →
-  `{ok:true, result.message_id}`; API error → `{ok:false, error: status+description}`.
-- **Token redaction** (hardened beyond spec): error paths redact the token —
-  Telegram/network error messages could contain the URL (token in path) →
-  split/join redaction. The token never appears in any returned string.
+## Abläufe
 
-## Wiring (src/index.ts)
-`registerTelegramTools(pi, Type)` called after `registerWebTools(pi)`, once at
-extension load. `telegram.ts` stays typebox-free (Type passed in via DI) →
-standalone testable.
+- **Inbound**: `getUpdates?offset=<nextOffset>`; Dedup-Guard
+  `update_id < nextOffset ⇒ skip`; abgedeckt: `message`, `edited_message`,
+  `channel_post`, `edited_channel_post`. Erlaubte Chats → Frame mit Kontexttext
+  (`[Telegram] chat … · message … · von … · Channel-Post`) + strukturierte
+  Metadaten (`telegram:{chat_id, message_id, sender, is_channel_post,
+  reply_to_message_id}`) ans Ingress. `nextOffset = uid+1` wird nur nach
+  erfolgreichem Ingress persistiert (Failure ⇒ Redelivery mit derselben id).
+- **Pairing** (enge Ausnahme VOR der Allowlist): `telegram_pairing_start`
+  erzeugt zufälliges kurzlebiges Token (TTL 10 min, `.mux/telegram-pairing.json`);
+  der Poller consumiert das Token ERST nach erfolgreichem Ingress (Retry-sicher).
+  Confirm bleibt Pflicht: `telegram_pairing_confirm(chat_id)`.
+- **Replies**: geteiltes Mapping `.mux/telegram-replies.json`,
+  Schlüssel `chat_id:message_id` (Telegram message_id ist nur pro Chat eindeutig;
+  kein Raten über globale IDs). `telegram_send` mit `reply_to_message_id`
+  erfordert eine explizite allowlistete `chat_id`.
+- **Invite-Links**: `telegram_invite_link` ruft `createChatInviteLink` für
+  bestehende Chats auf (Bot muss Admin mit Rechten sein) — nur auf Zuruf.
 
-## Enabling an agent
-List the tool in the agent def:
-```yaml
-Name: orchestrator
-tools:
-  - message
-  - telegram_send
-```
-`applyAgentDef` filters to listed tools, so only agents that name it get it.
+## Security
 
-## Ownership
-- src/telegram.ts (tool + sendTelegramMessage core)
-- src/index.ts (one registration line)
-- test/test-message.mjs (TELEGRAM section at the end)
+- Token/Pairing-Token werden in KEINEM Log/Return-String ausgegeben
+  (`redactSecret`, getestet für Send-/Poller-/Invite-Pfade).
+- Family-Filter gilt für externe Nachrichten (Ziel mit `parent` ⇒ 403, nie still);
+  Ingress ist loopback-only und validiert die Payload (400 bei fehlenden Feldern).
+- Externe Inhalte bleiben als externe Nachrichten erkennbar (`from: "telegram"`).
 
-## Tests (8 checks)
-- Gate: not registered without token / without chat-id / registered only when both
-- Call form: exact URL + body `{chat_id, text}`
-- API error surfaces description; no token leak in error
-- Network error redacts the token
-- execute success → message_id in details
-- execute failure → content without token
+## Ownership / Dateien
 
-## Known limitation
-Tools register at extension load (factory), not per session_start — so a NEW
-tool requires a full pi restart (or /new) to appear, not just /reload. Same for
-all tools; a "register at session_start" redesign is a separate future item.
+- `src/telegram/shared.ts` — pure Helpers (Allowlist/Replies/Pairing/Redaction/Frame-Text), geteilt von Tool + Poller.
+- `src/telegram/lock.ts` — Lock-Primitiv (O_EXCL, Ownership-Refresh).
+- `src/telegram/poller.ts` — Poll-Durchlauf (`pollTelegramUpdates`), `ensurePoller`, Standalone-runtime.
+- `src/telegram/ingress.ts` — Ingress-Handler-Factory (DI: conns/resolveTarget/…).
+- `src/server.ts` — nur Route + Wiring der Ingress-Factory.
+- `src/tools/telegram.ts` — Tools (Gate unverändert).
+- Tests: `test/test-telegram.mjs` (core), `test/test-telegram-tools.mjs` (tools).
 
-## Status: ✅ IMPLEMENTIERT & VERIFIZIERT
-(agent1, eb87c1a) merged. Host + Container 206/206 PASS. Live-verified:
-sendMessage reached the configured chat.
+## Bekannte Limitationen
+
+- Polling-only (getUpdates/Webhook sind mutually exclusive); Webhook später.
+- Ein Poller pro Token auf einer Maschine; Cross-Machine nicht abgesichert.
+- Tools registrieren bei Extension-Load — neue Tools erfordern pi-Neustart.

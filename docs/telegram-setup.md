@@ -1,7 +1,9 @@
 # Setting up the Telegram bot
 
-The `telegram_send` tool lets an agent notify you (the user) via a Telegram
-bot. One-time setup, then enable the tool per agent.
+pi-mux kann dir über einen Telegram-Bot schreiben und deine Nachrichten empfangen
+(Polling), antworten (Reply-Context), Invite-Links bestehender Chats teilen und
+neue private Chats per Deep-Link koppeln. One-time setup, dann Tools pro Agent
+freischalten.
 
 ## 1. Create the bot (@BotFather)
 1. Open **@BotFather** in Telegram (the official bot manager).
@@ -21,30 +23,65 @@ bot. One-time setup, then enable the tool per agent.
    → a number (e.g. `433008781`). That is your **chat id**.
 
 ## 3. Store the credentials
-Add both to `~/.pi/agent/mux.env` (the pi-mux secrets file, `chmod 600`):
+Add to `~/.pi/agent/mux.env` (the pi-mux secrets file, `chmod 600`):
 ```
 TELEGRAM_BOT_TOKEN=123456789:AAH...
 TELEGRAM_CHAT_ID=433008781
 ```
 The extension's secrets loader picks them up at session start. The token is a
-secret — the tool redacts it from any error output and never returns it to the
-model.
+secret — all tools/poller redact it from any error output and never return it.
 
-## 4. Enable the tool for an agent
-List it in the agent definition's `tools:` — only agents that name it get it:
+Optional:
+```
+TELEGRAM_ALLOWED_CHATS=-100123,433008781   # additional allowed chats (comma separated)
+TELEGRAM_ROUTE_TO=orchestrator             # inbound target agent (default: orchestrator)
+TELEGRAM_POLL=1                            # opt-in for the inbound poller
+```
+Allowlist rule: only EXPLICITLY configured ids (env + confirmed pairing chats in
+`<cwd>/.mux/telegram-allowlist.json`) — never automatically the last active chat.
+
+## 4. Enable the tools for an agent
+List them in the agent definition's `tools:` — only agents that name them get them:
 ```yaml
 Name: orchestrator
 tools:
   - message
   - telegram_send
+  - telegram_invite_link
+  - telegram_pairing_start
+  - telegram_pairing_confirm
 ```
 
 ## 5. Start the agent
-`MUX_AGENT=orchestrator.yaml pi` — the tool registers at extension load.
+`MUX_AGENT=orchestrator.yaml pi` — the tools register at extension load.
+The inbound poller starts separately (`ensurePoller`, opt-in via `TELEGRAM_POLL=1`);
+until it is wired into the extension lifecycle, set the env and restart the agent.
+
+> **One poller per token:** the poller holds a local lock per workspace and a
+> global lock per bot token. If another workspace already polls the same token,
+> the start refuses with an explicit diagnostic — stop the other workspace or use
+> a separate token. (getUpdates and webhooks are mutually exclusive; polling is
+> the only mode for now.)
+
+## Inbound replies & pairing
+- Incoming messages arrive at the routed agent (default `orchestrator`) as
+  `[Telegram] chat … · message … · von …` with structured metadata; the agent
+  replies with `telegram_send` (optionally `chat_id` + `reply_to_message_id`;
+  `reply_to_message_id` requires an explicit allowlisted `chat_id` — message ids
+  are only unique per chat).
+- **New private chats**: a bot cannot open a chat with a user who never started
+  it. Use `telegram_pairing_start` → send the shown deep link
+  (`https://t.me/<bot>?start=<token>`, valid ~10 min) to the user; after they
+  start the bot, confirm with `telegram_pairing_confirm(<chat_id>)`.
+- **Existing groups/channels**: to invite the bot to a group, the group owner
+  uses the bot invite link `https://t.me/botinvite/<bot_username>` (separate from
+  `?startgroup`/`?startchannel` group/channel links). The bot must be admin with
+  invite rights to share invite links of an existing chat (`telegram_invite_link`,
+  on demand only).
 
 > **Note:** tools register at extension load (factory), not per `/reload`.
-> After adding `telegram_send` to a def, start the agent fresh (or `/new`) —
-> a plain `/reload` will not surface the new tool.
+> After adding tools to a def, start the agent fresh (or `/new`) —
+> a plain `/reload` will not surface the new tools.
 
 ## Verify
 Ask the agent to send a Telegram message, or check the bot delivered it. The
