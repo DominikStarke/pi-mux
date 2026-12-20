@@ -11,7 +11,7 @@ Deep-Link. Discord ist NICHT Teil dieses Umfangs.
   (bestehend, erweitert), `telegram_invite_link`, `telegram_pairing_start`,
   `telegram_pairing_confirm`. Registrierung UNVERÄNDERT geate: nur wenn
   `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` gesetzt (graceful, wie web_search).
-- **Poller-Ebene** (`src/telegram/poller.ts`, separater detached Prozess):
+- **Poller-Ebene** (`src/telegram/runtime.ts` = Ownership/Start, `src/telegram/poller.ts` = Poll-Core, separater detached Prozess):
   `getUpdates`-Longpoll, Offset-Persistenz, Allowlist/Pairing-Prüfung,
   Lieferung per `POST /ingress/telegram` an den laufenden mux-Server.
 - **Server-Ebene** (`src/server.ts` + `src/telegram/ingress.ts`): Ingress-Route
@@ -82,7 +82,8 @@ in `.mux/telegram-allowlist.json`) — niemals automatisch der zuletzt aktive Ch
 
 - `src/telegram/shared.ts` — pure Helpers (Allowlist/Replies/Pairing/Redaction/Frame-Text), geteilt von Tool + Poller.
 - `src/telegram/lock.ts` — Lock-Primitiv (O_EXCL, Ownership-Refresh).
-- `src/telegram/poller.ts` — Poll-Durchlauf (`pollTelegramUpdates`), `ensurePoller`, Standalone-runtime.
+- `src/telegram/poller.ts` — Poll-Core (`pollTelegramUpdates`, offset-Semantik, Ingress-POST), bewusst klein.
+- `src/telegram/runtime.ts` — `ensurePoller`, Lock-Ownership/Handoff, Standalone-start (`node src/telegram/runtime.ts`).
 - `src/telegram/ingress.ts` — Ingress-Handler-Factory (DI: conns/resolveTarget/…).
 - `src/server.ts` — nur Route + Wiring der Ingress-Factory.
 - `src/tools/telegram.ts` — Tools (Gate unverändert).

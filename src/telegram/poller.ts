@@ -1,50 +1,25 @@
-#!/usr/bin/env node
 /**
- * pi-mux telegram poller — separater detached Prozess pro Workspace.
- *
- * Ownership-Begründung (docs/spec-telegram.md): ensureServer() nutzt einen
- * GLOBALEN Host/Port (Default 9417) und übernimmt einen bereits gesunden Server
- * — der Server ist daher NICHT zuverlässig pro Workspace. Der Poller lebt deshalb
- * EIGENSTÄNDIG: lokaler Lock pro Workspace (atomar, O_EXCL) + globaler Lock pro
- * Token-Hash (ein Poller pro Bot-Token — fremder lebender Holder ⇒ klare
- * Diagnose statt stillen Wettstreits um getUpdates).
- *
- * Lieferweg: POST /ingress/telegram (loopback-only) an den laufenden mux-Server —
- * Delivery/Outbox/Family-Filter/Dedup bleiben beim Server (einzige Implementierung).
+ * pi-mux telegram poller — POLL-CORE: ein getUpdates-Durchlauf
+ * (pollTelegramUpdates), offset-Semantik und Ingress-POST. bewusst klein;
+ * Ownership/Locks/Standalone-start liegen in runtime.ts (importiert diesen Core).
  *
  * Laufzeit-Semantik:
  *  - Offset = „nächster zu liefernder update_id“ (nach Verarbeitung uid+1);
  *    Dedup-Guard: update_id < nextOffset ⇒ skip. getUpdates?offset=nextOffset.
  *  - Pairing: Token wird ERST nach erfolgreichem Ingress consumiert (Retry-sicher).
- *  - Der Child-Prozess übernimmt die Lock-Ownership vom Starter (Handoff) und
- *    prüft vor JEDEM Refresh, ob er sie noch hält; fremder Holder ⇒ Exit.
  *
- * Lauffähig direkt: `node src/telegram/poller.ts` (Node built-ins + type stripping).
+ * Lauffähig direkt (nur Core, ohne runtime): `node src/telegram/poller.ts`
+ * startet ohne Main-Schleife — für den Dauerbetrieb runtime.ts verwenden.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
 // Vorhandene Funktionen importieren (keine Mirrors — sonst Divergenz bei
-// symlinks/realpath bzw. node-Auflösung). Nur Import, keine Dateiänderung.
+// symlinks/realpath). Nur Import, keine Dateiänderung.
 import { computeSpaceId } from "../message/session.ts";
-import { resolveNodeBin } from "../message/config.ts";
 import {
-  redactSecret, tokenHash, isChatAllowed,
-  recordReply, peekPairing, consumePairing, inboundFrameText, globalLockDir,
+  redactSecret, isChatAllowed,
+  recordReply, peekPairing, consumePairing, inboundFrameText,
 } from "./shared.ts";
-import { acquireLock, refreshLockIfOwner, readLock, pidAlive } from "./lock.ts";
-
-const POLLER_TS = path.join(path.dirname(fileURLToPath(import.meta.url)), "poller.ts");
-
-// ─── Lock-Dateien ─────────────────────────────────────────────────────────────
-
-function localLockFile(cwd: string): string {
-  return path.join(cwd, ".mux", "telegram-poller.lock");
-}
-function globalLockFile(token: string, dir = globalLockDir()): string {
-  return path.join(dir, `${tokenHash(token)}.lock`);
-}
 
 // ─── Offset („nächster zu liefernder update_id") ─────────────────────────────
 
@@ -207,117 +182,3 @@ async function postIngress(f: (input: any, init?: any) => Promise<any>, serverUr
     return !!r?.ok;
   } catch { return false; }
 }
-
-// ─── ensurePoller (exportiert — wird erst bei zentraler index-Integration verdrahtet) ─
-
-export function ensurePoller(cwd: string, opts?: {
-  pidAlive?: (p: number) => boolean;
-  lockDir?: string;
-  token?: string;
-}): { ok: boolean; spawned?: boolean; already?: boolean; error?: string } {
-  const token = opts?.token ?? process.env.TELEGRAM_BOT_TOKEN;
-  const alive = opts?.pidAlive ?? pidAlive;
-  const lockDir = opts?.lockDir ?? globalLockDir();
-  if (!token) return { ok: false, error: "TELEGRAM_BOT_TOKEN fehlt" };
-  if (process.env.TELEGRAM_POLL !== "1") return { ok: false, error: "TELEGRAM_POLL!=1 (explizites Opt-in fehlt)" };
-
-  const resolved = path.resolve(cwd);
-  const self = { pid: process.pid, ts: Date.now(), cwd: resolved };
-
-  // 1) Lokaler Lock (Workspace) — atomar; Rate-Konflikt verliert dieser Starter.
-  const local = acquireLock(localLockFile(cwd), self, alive);
-  if (!local.acquired) {
-    return { ok: true, already: true }; // lebender Holder im selben Workspace
-  }
-
-  // 2) Globaler Lock (Token-Hash) — fremder lebender Holder (anderer Workspace)
-  //    ⇒ klare Diagnose; eigenen lokalen Lock wieder freigeben.
-  const glob = acquireLock(globalLockFile(token, lockDir), self, alive);
-  if (!glob.acquired) {
-    const holder = glob.holder;
-    if (holder && String(holder.cwd ?? "") !== resolved) {
-      try { fs.unlinkSync(localLockFile(cwd)); } catch { /*Owner schon weg*/ }
-      return { ok: false, error: `Bot-Token wird bereits von Workspace ${holder.cwd ?? "?"} (pid ${holder.pid}) gepollt — ein Poller pro Token; anderen Workspace stoppen oder eigenen Token nutzen` };
-    }
-    return { ok: true, already: true }; // gleicher Workspace (Rate-Konflikt) — Holder entscheidet
-  }
-
-  // 3) Poller detached starten (Log: .mux/telegram-poller.log). Der Child
-  //    übernimmt die Ownership per Handoff und prüft sie vor jedem Refresh.
-  const logDir = path.join(cwd, ".mux");
-  fs.mkdirSync(logDir, { recursive: true });
-  const logFile = path.join(logDir, "telegram-poller.log");
-  const out = fs.openSync(logFile, "a");
-  try {
-    const child = spawn(resolveNodeBin(), [POLLER_TS], {
-      detached: true, stdio: ["ignore", out, out],
-      env: { ...process.env, MUX_PORT: String(process.env.MUX_PORT || 9417) },
-      cwd,
-    });
-    child.on("error", (e) => { try { fs.appendFileSync(logFile, `[spawn] ERROR: ${e.message}\n`); } catch {} });
-    child.unref();
-    return { ok: true, spawned: true };
-  } catch (e: any) {
-    try { fs.appendFileSync(logFile, `[spawn] THREW: ${e?.message || e}\n`); } catch {}
-    return { ok: false, error: `spawn failed: ${e?.message || e}` };
-  } finally {
-    try { fs.closeSync(out); } catch {}
-  }
-}
-
-// ─── Standalone-runtime: Ownership-Handoff + Poll-Schleife ──────────────────
-
-/** Child übernimmt die Lock-Ownership vom Starter (Handoff) bzw. acquisitions
- *  bei stale Lock. Fremder lebender Holder (anderer Pid ANDERER cwd) ⇒ false. */
-function assumeOwnership(file: string): boolean {
-  const l = readLock(file);
-  const self = { pid: process.pid, ts: Date.now() };
-  if (!l || !pidAlive(l.pid)) {
-    return acquireLock(file, self).acquired;
-  }
-  if (l.pid === process.pid) return true;
-  // Starter/Sibling mit gleichem cwd → Handoff (atomic rewrite mit eigenem Pid).
-  if (String(l.cwd ?? "") === path.resolve(process.cwd())) {
-    const tmp = `${file}.tmp`;
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(self));
-      fs.renameSync(tmp, file);
-      return true;
-    } catch { return false; }
-  }
-  return false;
-}
-
-async function mainLoop(): Promise<void> {
-  const cwd = process.cwd();
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  if (!token) { console.error("[tg-poller] ohne Token beenden"); process.exit(1); }
-
-  // Ownership VOR der ersten Iteration übernehmen; verliert → sofort Exit.
-  if (!assumeOwnership(localLockFile(cwd)) || !assumeOwnership(globalLockFile(token))) {
-    console.error("[tg-poller] Lock-Ownership verloren (fremder Holder) — beende");
-    process.exit(1);
-  }
-
-  const log = (s: string) => { try { console.log(`[tg-poller] ${s}`); } catch {} };
-  let backoff = 2_000;
-  for (;;) {
-    // Refresh NUR als Owner; Ownership-Verlust ⇒ Exit (kein dauerhaftes Konkurren).
-    if (!refreshLockIfOwner(localLockFile(cwd), process.pid) || !refreshLockIfOwner(globalLockFile(token), process.pid)) {
-      console.error("[tg-poller] Lock-Ownership während des Betriebs verloren — beende");
-      process.exit(1);
-    }
-    const r = await pollTelegramUpdates({ cwd, token: token! });
-    if (!r.ok) {
-      log(`poll error: ${r.error} — backoff ${backoff}ms`);
-      await new Promise((res) => setTimeout(res, backoff));
-      backoff = Math.min(backoff * 2, 60_000);
-      continue;
-    }
-    backoff = 2_000;
-    if (r.delivered > 0) log(`delivered ${r.delivered} (nextOffset ${r.nextOffset})`);
-  }
-}
-
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(POLLER_TS);
-if (isMain) mainLoop().catch((e) => { console.error(`[tg-poller] fatal: ${e?.message || e}`); process.exit(1); });

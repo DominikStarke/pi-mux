@@ -16,7 +16,8 @@ import {
   createPairing, peekPairing, consumePairing,
   inboundFrameText, redactSecret, tokenHash,
 } from "../src/telegram/shared.ts";
-import { pollTelegramUpdates, ensurePoller } from "../src/telegram/poller.ts";
+import { pollTelegramUpdates } from "../src/telegram/poller.ts";
+import { ensurePoller } from "../src/telegram/runtime.ts";
 import { acquireLock, refreshLockIfOwner, readLock } from "../src/telegram/lock.ts";
 
 
