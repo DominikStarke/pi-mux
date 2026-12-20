@@ -26,6 +26,12 @@
  *                                (delivered: [] + queued: true, TTL 600s).
  *   POST /ack {uuid, ids: [...]}   → { ok, removed: n } — remove confirmed
  *                                message ids from the target's outbox.
+ *   POST /ingress/telegram {id, space, to, text, telegram:{chat_id,…}}
+ *                                → externe Nachricht (Telegram-Poller, loopback)
+ *                                direkt in die Delivery-Pipeline: resolveTarget
+ *                                mit Space- + Family-Filter (wirksam — ein Ziel
+ *                                mit `parent` wird mit 403 blockiert, nie still);
+ *                                Offline → Outbox; klare Fehler statt Drop.
  *   GET  /events?uuid=&name=&space= → SSE stream; messages for the uuid as
  *                                `data: {...}` frames, keepalives as comments.
  *                                On (re)connect the outbox is redelivered
@@ -45,6 +51,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { createTelegramIngressHandler } from "./telegram/ingress.ts";
 
 const PORT = Number(process.env.MUX_PORT || 9417);
 const HOST = "127.0.0.1";
@@ -332,6 +339,12 @@ function handleEvents(req: IncomingMessage, res: ServerResponse, url: URL): void
   req.on("error", close);
 }
 
+// Telegram-Ingress: Handler kommt aus src/telegram/ingress.ts (Factory mit
+// injizierten Server-Dependencies) — server.ts behält nur Route + Wiring.
+const handleIngressTelegram = createTelegramIngressHandler({
+  conns, knownPeers, resolveTarget, resolveOffline, enqueue, json, readBody,
+});
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
@@ -359,6 +372,7 @@ const server = createServer(async (req, res) => {
       for (const msgId of ids)
       return json(res, 200, { ok: true, removed }); // unknown ids: silent no-op
     }
+    if (req.method === "POST" && url.pathname === "/ingress/telegram") return await handleIngressTelegram(req, res);
     if (req.method === "GET" && url.pathname === "/events") return handleEvents(req, res, url);
     json(res, 404, { ok: false, error: "unknown route" });
   } catch (e: any) {
