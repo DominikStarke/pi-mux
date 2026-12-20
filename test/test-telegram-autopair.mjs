@@ -16,6 +16,21 @@ import { computeSpaceId } from "../src/message/session.ts";
 
 const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-ap-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Umgebungsisolation: die echten Env-Werte dürfen die Default-Pfade der Tests
+// nicht beeinflussen (Auto-Pairing default an, ROUTE_TO default orchestrator).
+const savedEnv = {
+  autoPair: process.env.TELEGRAM_AUTO_PAIR,
+  routeTo: process.env.TELEGRAM_ROUTE_TO,
+  poll: process.env.TELEGRAM_POLL,
+};
+delete process.env.TELEGRAM_AUTO_PAIR;
+delete process.env.TELEGRAM_ROUTE_TO;
+delete process.env.TELEGRAM_POLL;
+const restoreEnv = () => {
+  if (savedEnv.autoPair === undefined) delete process.env.TELEGRAM_AUTO_PAIR; else process.env.TELEGRAM_AUTO_PAIR = savedEnv.autoPair;
+  if (savedEnv.routeTo === undefined) delete process.env.TELEGRAM_ROUTE_TO; else process.env.TELEGRAM_ROUTE_TO = savedEnv.routeTo;
+  if (savedEnv.poll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = savedEnv.poll;
+};
 let failures = 0;
 const check = (name, cond, extra = "") => {
   console.log(`${cond ? "PASS" : "FAIL"}  ${name}${extra ? ` — ${extra}` : ""}`);
@@ -284,4 +299,5 @@ const botUser = async () => "mybot";
 }
 
 console.log(failures === 0 ? "\nALL AUTO-PAIRING TESTS PASSED" : `\n${failures} AUTO-PAIRING TEST(S) FAILED`);
+restoreEnv();
 process.exit(failures === 0 ? 0 : 1);

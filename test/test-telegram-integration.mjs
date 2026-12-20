@@ -14,15 +14,25 @@ const check = (name, cond, extra = "") => {
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-int-"));
 const TOKEN = "123456789:AAHsecretTokenValue";
 
-// ─── 1. Opt-out ist komplett still ──────────────────────────────────────────
-for (const poll of [undefined, "", "0", "true", "yes"]) {
-  let called = false;
-  const r = startTelegramPoller(cwd, {
-    poll, token: TOKEN,
-    ensureImpl: () => { called = true; return { ok: true, spawned: true }; },
-  });
-  check(`OPT-OUT: TELEGRAM_POLL=${JSON.stringify(poll)} → kein Aufruf, keine Meldung`,
-    !called && r.ok === false && r.skipped === true && r.warning === undefined);
+// ─── 1. Opt-out ist komplett still (umgebungsisoliert: TELEGRAM_POLL ist in
+//      der echten Env nicht gesetzt — sonst fällt `poll: undefined` über ?? auf
+//      den Env-Wert zurück und der erste Fall wäre Opt-in statt Opt-out.) ─────
+{
+  const savedPoll = process.env.TELEGRAM_POLL;
+  delete process.env.TELEGRAM_POLL;
+  try {
+    for (const poll of [undefined, "", "0", "true", "yes"]) {
+      let called = false;
+      const r = startTelegramPoller(cwd, {
+        poll, token: TOKEN,
+        ensureImpl: () => { called = true; return { ok: true, spawned: true }; },
+      });
+      check(`OPT-OUT: TELEGRAM_POLL=${JSON.stringify(poll)} → kein Aufruf, keine Meldung`,
+        !called && r.ok === false && r.skipped === true && r.warning === undefined);
+    }
+  } finally {
+    if (savedPoll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = savedPoll;
+  }
 }
 
 // ─── 2. Opt-in, Erfolg ───────────────────────────────────────────────────────
