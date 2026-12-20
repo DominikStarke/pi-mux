@@ -86,9 +86,11 @@ export function readContextUsage(ctx: any, now: Date = new Date()): ContextUsage
 }
 
 /**
- * Ist ein published Wert älter als maxAgeMs (Default 15 min)?
- * Unbekanntes/ungültiges `at` ⇒ true (lieber nichts anzeigen als Altes).
- * Reiner Vergleich über `now`-Parameter ⇒ deterministisch testbar.
+ * Ist ein published Wert älter als maxAgeMs (Default 15 min)? Reiner Vergleich
+ * über den `now`-Parameter ⇒ deterministisch testbar.
+ * Unbekanntes/ungültiges `at` ⇒ true. Der Aufrufer entscheidet, was damit
+ * passiert: `formatContextUsage(meta, true)` MARKIERT den letzten bekannten Wert
+ * (` · stale`) statt ihn zu verwerfen — ein idle Agent behält seine Anzeige.
  */
 export function isStaleUsage(meta: any, now: Date | number = new Date(), maxAgeMs: number = CONTEXT_USAGE_STALE_MS): boolean {
   try {
@@ -118,16 +120,21 @@ export function formatTokens(n: number): string {
   return `${Math.floor(n / 1000)}k`;
 }
 
+/** Marker für einen abgelaufenen (letzten,bekannten) Wert in der Anzeige. */
+export const CONTEXT_USAGE_STALE_MARKER = "stale";
+
 /**
- * Anzeige-Helper: `8.5% · 44.5k/524k tokens`.
+ * Anzeige-Helper: `8.5% · 44.5k/524k tokens` — mit `stale: true` zusätzlich
+ * ` · stale` (also `8.5% · 44.5k/524k tokens · stale`).
  *
- * Regeln (best effort, wirft nie):
+ * Rules (best effort, wirft nie):
  *  - percent unbekannt (null/NaN) ⇒ nur absolute Tokens, falls bekannt.
  *  - tokens unbekannt (null) ⇒ „?" als Zähler, Fenster bleibt sichtbar.
  *  - kein gültiges contextWindow ⇒ "" (Aufrufer lässt das Feld dann weg).
  *  - negatives/NaN/undefined ⇒ "".
+ *  - Ein leerer Rückgabewert bekommt KEINEN stale-Marker (es gibt nichts zu zeigen).
  */
-export function formatContextUsage(meta: any): string {
+export function formatContextUsage(meta: any, stale: boolean = false): string {
   try {
     if (!meta || typeof meta !== "object") return "";
     const contextWindow = windowOf(meta.contextWindow);
@@ -135,10 +142,12 @@ export function formatContextUsage(meta: any): string {
     const tokens = tokensOf(meta.tokens);
     const percent = percentOf(meta.percent);
     const window = formatTokens(contextWindow);
-    if (percent !== null && tokens !== null) return `${percent.toFixed(1)}% · ${formatTokens(tokens)}/${window} tokens`;
-    if (percent !== null) return `${percent.toFixed(1)}% · ?/${window} tokens`;
-    if (tokens !== null) return `${formatTokens(tokens)}/${window} tokens`;
-    return "";
+    let s: string;
+    if (percent !== null && tokens !== null) s = `${percent.toFixed(1)}% · ${formatTokens(tokens)}/${window} tokens`;
+    else if (percent !== null) s = `${percent.toFixed(1)}% · ?/${window} tokens`;
+    else if (tokens !== null) s = `${formatTokens(tokens)}/${window} tokens`;
+    else return "";
+    return stale ? `${s} · ${CONTEXT_USAGE_STALE_MARKER}` : s;
   } catch {
     return "";
   }

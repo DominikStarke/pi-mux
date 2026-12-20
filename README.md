@@ -95,7 +95,7 @@ MUX_AGENT=worker.yaml pi    # same command starts a fresh agent or re-establishe
 | Tool | Purpose |
 |---|---|
 | `message` | Send to an agent (name/uuid prefix) or `#room` (room broadcast); options: `urgent`, `context` |
-| `list_agents` | Connected peers in your space (+ status presence: state, age; fresh peers also their context usage as `[ctx <percent>% · <used>/<window> tokens]`) |
+| `list_agents` | Connected peers in your space (+ status presence: state, age; peers with known context usage also as `[ctx <percent>% · <used>/<window> tokens]`, older than 15 min marked `· stale`) |
 | `save_handoff` | Write a handoff note (summary, next steps, context references) |
 | `load_handoff` | Read the handoff note for a task |
 | `list_handoffs` | List existing handoff notes (task, from, timestamp) |

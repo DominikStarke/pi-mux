@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   readContextUsage, isStaleUsage, formatContextUsage, formatTokens,
-  CONTEXT_USAGE_STALE_MS,
+  CONTEXT_USAGE_STALE_MS, CONTEXT_USAGE_STALE_MARKER,
 } from "../src/context-usage.ts";
 import { statusUpsert, statusRead } from "../src/status.ts";
 
@@ -74,6 +74,15 @@ const ctxWith = (u) => ({ getContextUsage: () => u });
   check("FORMAT: ungültiges Fenster → leer", formatContextUsage({ tokens: 10, contextWindow: 0, percent: 1 }) === "");
   check("FORMAT: meta undefined/NaN → leer",
     formatContextUsage(undefined) === "" && formatContextUsage({ tokens: NaN, contextWindow: NaN, percent: NaN }) === "");
+  // Stale-Markierung: letzter bekannter Wert bleibt sichtbar, nur markiert.
+  check("FORMAT: stale → letzter bekannter Wert + · stale",
+    formatContextUsage({ tokens: 44564, contextWindow: 524288, percent: 8.5 }, true) === "8.5% · 44.5k/524k tokens · stale");
+  check("FORMAT: stale ohne Marker-Argument = unverändert",
+    formatContextUsage({ tokens: 44564, contextWindow: 524288, percent: 8.5 }) === "8.5% · 44.5k/524k tokens");
+  check("FORMAT: stale bei leeren Werten → weiter leer (kein Marker allein)",
+    formatContextUsage({ tokens: null, contextWindow: 524288, percent: null }, true) === "");
+  check("FORMAT: stale bei invalidem Fenster → leer", formatContextUsage({ tokens: 5, contextWindow: 0, percent: 1 }, true) === "");
+  check("FORMAT: stale-Teilen sind stabil (CONTEXT_USAGE_STALE_MARKER)", CONTEXT_USAGE_STALE_MARKER === "stale");
   check("FORMAT: tokens < 1000 roh", formatTokens(950) === "950" && formatTokens(1000) === "1k");
   check("FORMAT: >= 100k ganze Tausender (abrunden)", formatTokens(100000) === "100k" && formatTokens(1048576) === "1048k" && formatTokens(999) === "999");
 }
