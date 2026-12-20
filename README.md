@@ -157,8 +157,9 @@ the poller starts, the routed parent-less agent shows a pairing **chat message**
 `app.tools.expand` binding (default Ctrl+O), expanded the full deep link + QR +
 expiry. The model content is a short token-free hint and the message starts no
 turn (`triggerTurn:false`); the token is reused while valid, never replaced while
-a proposal is pending, and per-session dedup means `/reload` shows no duplicates
-while `/new` may re-show a still-valid token. Once the chat is confirmed the
+a proposal is pending, and the message is shown on EVERY session start by
+design: `/reload` and `/new` re-show it (exactly one message per start). Once
+the chat is confirmed the
 workspace status `.mux/telegram-workspace.json` is written additively. The old
 truncated widget is cleared on every start (no widget listener anymore). The
 manual `telegram_pairing_start` remains for additional chats. Pairing tools

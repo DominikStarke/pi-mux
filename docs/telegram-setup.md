@@ -126,8 +126,8 @@ message — not a widget) after the poller starts:
   tokens are re-created;
 - a short-lived workspace lock prevents competing processes from generating
   conflicting links;
-- per-session dedup via sessionManager entries: `/reload` (same session) shows
-  no duplicates; `/new` (new session) may re-show a still-valid token;
+- shown on EVERY session start: `/reload` AND `/new` deliberately re-show the
+  message (no dedup); exactly one message per start (`triggerTurn:false`);
 - once the chat is confirmed (`telegram_pairing_confirm`), the workspace status
   `.mux/telegram-workspace.json` (space/chatId/confirmedAt) is written
   additively (other allowlisted chats stay untouched); pending/confirm produce

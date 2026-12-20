@@ -9,7 +9,7 @@ import {
   readWorkspacePairing, allowedChats, isChatAllowed, onPairingChanged,
 } from "../src/telegram/shared.ts";
 import { ensureWorkspacePairing, pairingWidgetState, pairingWidgetLines } from "../src/telegram/autopair.ts";
-import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingAlreadyShown, pairingChatRenderData } from "../src/telegram/chat.ts";
+import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingChatRenderData } from "../src/telegram/chat.ts";
 import { runTelegramSessionSteps, clearTelegramWidget } from "../src/telegram/integration.ts";
 import { setQrRun } from "../src/telegram/qr.ts";
 import { computeSpaceId } from "../src/message/session.ts";
@@ -208,9 +208,10 @@ const botUser = async () => "mybot";
   check("CHAT: expanded enthält alle QR-Zeilen + Link", expanded.lines.length >= qrLines.length + 2 && expanded.lines.some((l) => /Link: https:\/\/t\.me\/mybot/.test(l)));
 
   // Dedup pro pi-Session (sessionManager-Einträge): gleicher Token → keine Duplikate.
-  check("CHAT: dedup gleicher Token", pairingAlreadyShown([{ customType: PAIRING_CHAT_TYPE, details: { token: msg?.details?.token } }], msg?.details?.token) === true);
-  check("CHAT: neue Session (leere Entries) → erneut anzeigen", pairingAlreadyShown([], msg?.details?.token) === false);
-  check("CHAT: fremder customType zählt nicht", pairingAlreadyShown([{ customType: "anderer" }], msg?.details?.token) === false);
+  // bewusst KEINE Dedup: der Builder liefert bei JEDEM Aufruf eine Nachricht —
+  // reload/new zeigen bewusst erneut; „genau eine pro Start" liegt am Aufrufer.
+  check("CHAT: kein Dedup — Builder liefert jeden Start eine Nachricht",
+    buildPairingChatMessage(res2.autoPair.state) !== null && buildPairingChatMessage(res2.autoPair.state) !== null);
 
   // QR-Fehler → qrError in details + Fallback im expanded-Render.
   setQrRun(async () => ({ ok: false, error: "ENOENT" }));
@@ -282,11 +283,9 @@ const botUser = async () => "mybot";
   });
   const msg1 = buildPairingChatMessage(res1.autoPair.state);
   check("LIFE: erster Start → Chat-Nachricht (link)", msg1?.customType === PAIRING_CHAT_TYPE);
-  // /reload gleiche Session: Eintrag mit demselben Token → keine Duplikate.
-  check("LIFE: dedup gleiche Session → keine zweite Nachricht",
-    pairingAlreadyShown([{ customType: PAIRING_CHAT_TYPE, details: { token: msg1?.details?.token } }], msg1?.details?.token) === true);
-  // /new neue Session: leerer Entries-Stack → gültiger Token erneut anzeigen.
-  check("LIFE: neue Session → Token erneut anzeigbar", pairingAlreadyShown([], msg1?.details?.token) === false);
+  // reload UND new zeigen bewusst erneut (keine Dedup-Bedingung im Aufrufer).
+  check("LIFE: reload/new bewusst erneut (Builder ohne Dedup-Guard)",
+    buildPairingChatMessage(res1.autoPair.state) !== null && buildPairingChatMessage(res1.autoPair.state) !== null);
   // Alten truncated Widget bei jedem Start clearen (Setter erhält undefined).
   let w = "unset";
   clearTelegramWidget(null, (l) => { w = l; });

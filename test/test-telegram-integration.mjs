@@ -122,6 +122,8 @@ for (const bad of [undefined, null, false, "ok", 0]) {
   check("INDEX: Schritte verdrahten notify", /runTelegramSessionSteps\(cwd[\s\S]{0,400}ctx\.ui\.notify/.test(src));
   check("INDEX: Auto-Pairing als Chat-Nachricht (triggerTurn false + Renderer)",
     src.includes("pi.sendMessage(apMsg, { triggerTurn: false })") && src.includes("registerMessageRenderer(PAIRING_CHAT_TYPE"));
+  check("INDEX: keine Dedup-Bedingung (reload/new zeigen bewusst erneut)",
+    !src.includes("pairingAlreadyShown"));
   check("INDEX: kein Widget für die neue Anzeige (nur altes Cleanup)",
     !src.includes("setPairingWidget") && src.includes("clearTelegramWidget(telegramWidgetDispose"));
   check("INDEX: kein Poller-Stopp bei session_shutdown",

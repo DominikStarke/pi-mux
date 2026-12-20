@@ -24,7 +24,7 @@ import { readContextUsage } from "./context-usage.ts";
 import registerWebTools from "./tools/web.ts";
 import registerTelegramTools from "./tools/telegram.ts";
 import { runTelegramSessionSteps, clearTelegramWidget } from "./telegram/integration.ts";
-import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingAlreadyShown, pairingChatRenderData } from "./telegram/chat.ts";
+import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingChatRenderData } from "./telegram/chat.ts";
 import { stripMuxReplyNote } from "./message.ts";
 import {
   ensureServer,
@@ -270,10 +270,9 @@ export default function (pi: ExtensionAPI) {
     telegramWidgetDispose = null; // Schritte registrieren keinen Listener mehr.
     const apState = tgSteps.autoPair?.ran ? tgSteps.autoPair.state : undefined;
     const apMsg = apState ? buildPairingChatMessage(apState) : null;
-    const apToken = apMsg?.details?.token;
-    if (apMsg && apToken && !pairingAlreadyShown(ctx.sessionManager?.getEntries?.() ?? [], apToken)) {
-      pi.sendMessage(apMsg, { triggerTurn: false });
-    }
+    // bewußt KEINE Dedup-Bedingung: bei JEDEM session_start (reload UND new)
+    // wird genau eine Nachricht gesendet — auch bei wiederverwendetem Token.
+    if (apMsg) pi.sendMessage(apMsg, { triggerTurn: false });
 
     // 4. Start receiving (tools are already registered).
     state = { active: true, runBusy: false };

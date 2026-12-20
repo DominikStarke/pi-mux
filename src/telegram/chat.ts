@@ -65,15 +65,6 @@ export function buildPairingChatMessage(state: WidgetState): {
   return null;
 }
 
-/** Dedup: wurde dieser Token in der (aktuellen) Session schon angezeigt?
- *  Läuft über CustomMessageEntry-Einträge (customType + details.token). */
-export function pairingAlreadyShown(entries: unknown[] | undefined, token: string | undefined): boolean {
-  if (!token) return false;
-  return (entries ?? []).some((e: any) =>
-    e?.customType === PAIRING_CHAT_TYPE
-    && ((e?.details?.token ?? e?.data?.token) === token));
-}
-
 /** Render-Daten für den Renderer (pure, testbar): collapsed = Link + aufgelöster
  *  Tastaturhinweis (Pi nutzt globale app.tools.expand, Default Ctrl+O — kein
  *  Klick/Enter), expanded = volle QR-Zeilen (KEIN 10-Zeilen-Limit im Chat).

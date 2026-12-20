@@ -104,9 +104,9 @@ schneidet Widget-Arrays bei 10 Zeilen ab, Renderer werden nicht gesliced):
   `.mux/telegram-workspace.json` (space/chatId/confirmedAt) ADDITIV (Allowlist/
   manuelle Chats bleiben unangetastet). pending/confirm erzeugen keine doppelte
   QR-Nachricht. `TELEGRAM_CHAT_ID` allein zählt NICHT als Pairing.
-- Dedup pro pi-Session über sessionManager-Einträge (customType + details.token):
-  `/reload` (gleiche Session) keine Duplikate; `/new` (neue Session) darf einen
-  gültigen Token erneut anzeigen.
+- Anzeige bei JEDEM session_start: `/reload` UND `/new` zeigen die Nachricht
+  bewusst erneut (keine Dedup-Bedingung); genau eine Nachricht pro Start
+  (`triggerTurn:false`).
 - Bedingungen: `TELEGRAM_POLL=1`, `TELEGRAM_AUTO_PAIR≠0`, Ziel-Name passt,
   kein parent, kein bestätigter Workspace-Chat. Fehler kippen session_start nie
   (Warning, Token redigiert). Manuelles `telegram_pairing_start` bleibt für
@@ -124,7 +124,7 @@ schneidet Widget-Arrays bei 10 Zeilen ab, Renderer werden nicht gesliced):
 - `src/telegram/poller.ts` — Poll-Core (`pollTelegramUpdates`, offset-Semantik, Ingress-POST), bewusst klein.
 - `src/telegram/runtime.ts` — `ensurePoller`, Lock-Ownership/Handoff, Standalone-start (`node src/telegram/runtime.ts`).
 - `src/telegram/autopair.ts` — Workspace-Auto-Pairing (Token-Reuse/Pending/Expiry, Workspace-Lock, Widget-State für Chat-Message-Build).
-- `src/telegram/chat.ts` — Auto-Pairing als aufklappbare Chat-Nachricht (Renderer-Daten, Dedup via sessionManager-Einträge, triggerTurn:false).
+- `src/telegram/chat.ts` — Auto-Pairing als aufklappbare Chat-Nachricht (Renderer-Daten, Anzeige bei jedem session_start, triggerTurn:false).
 - `src/telegram/ingress.ts` — Ingress-Handler-Factory (DI: conns/resolveTarget/…).
 - `src/telegram/integration.ts` — `startTelegramPoller` + `runTelegramSessionSteps` (Server→Poller→Auto-Pairing; State zurückgegeben, kein Widget/Listener).
 - `src/server.ts` — nur Route + Wiring der Ingress-Factory.

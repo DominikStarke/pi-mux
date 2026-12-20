@@ -64,7 +64,8 @@ Internal design — for contributors / anyone debugging. End-user guide: the
    **Chat-Nachricht** (`telegram/chat.ts`, eigener Renderer, kein Widget —
    pi-1.10 schneidet Widget-Arrays bei 10 Zeilen ab) mit Pairing-Link/QR/Ablauf;
    collapsed kurz, expanded voller QR ohne Limit; Modell-Content tokenfrei
-   (`triggerTurn:false`); Dedup pro pi-Session über sessionManager-Einträge;
+   (`triggerTurn:false`); Anzeige bei JEDEM session_start (reload/new bewusst
+   erneut, keine Dedup-Bedingung);
    bei Bestätigung wird der Workspace-Status additiv geschrieben
    (`.mux/telegram-workspace.json`). Das alte truncated Widget wird bei jedem
    Start gecleart (`clearTelegramWidget`), es gibt keinen Widget-Listener mehr.
