@@ -230,9 +230,13 @@ export function workspacePairingFile(cwd: string): string {
   return path.join(cwd, ".mux", "telegram-workspace.json");
 }
 
-export function readWorkspacePairing(cwd: string): WorkspacePairing | null {
+/** Lies den Workspace-Status — die gespeicherte space wird gegen die aktuelle
+ *  computeSpaceId(cwd) validiert: eine fremde/kopierte Workspace-Datei gilt
+ *  NICHT als bestätigt (space-Mismatch ⇒ null). */
+export function readWorkspacePairing(cwd: string, space: string): WorkspacePairing | null {
   const doc = readJson(workspacePairingFile(cwd));
   if (!doc || typeof doc.chatId !== "string" || typeof doc.space !== "string") return null;
+  if (doc.space !== space) return null; // fremde/kopierte Datei → nicht bestätigen
   return { space: doc.space, chatId: doc.chatId, confirmedAt: String(doc.confirmedAt ?? "") };
 }
 

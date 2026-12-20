@@ -125,6 +125,12 @@ message) after the poller starts:
 - opt-out: `TELEGRAM_AUTO_PAIR=0`. The manual `telegram_pairing_start` remains
   for additional chats (their confirmations are also allowlisted additively).
 
+> Widget note: pending/link states refresh at the next render/start — the
+> poller is a separate process and cannot ping the pi process directly; the
+> confirm→clear path works in-process. On repeated session start (`/new`,
+> `/reload`) the old listener is disposed and the widget cleared via the new
+> context (no stale widget / listener leak).
+
 Pairing tools register with the bot token alone (first-chat fix): with a token
 only, `telegram_send`/`telegram_invite_link` report a configuration error at
 call time when no target chat is configured, instead of silently not registering.

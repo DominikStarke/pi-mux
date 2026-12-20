@@ -9,8 +9,9 @@ import {
   readWorkspacePairing, allowedChats, isChatAllowed, onPairingChanged,
 } from "../src/telegram/shared.ts";
 import { ensureWorkspacePairing, pairingWidgetState, pairingWidgetLines } from "../src/telegram/autopair.ts";
-import { runTelegramSessionSteps } from "../src/telegram/integration.ts";
+import { runTelegramSessionSteps, clearTelegramWidget } from "../src/telegram/integration.ts";
 import { setQrRun } from "../src/telegram/qr.ts";
+import { computeSpaceId } from "../src/message/session.ts";
 
 const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-ap-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,16 +29,20 @@ const botUser = async () => "mybot";
   // TELEGRAM_CHAT_ID allein gilt NICHT als Workspace-Pairing.
   const savedChat = process.env.TELEGRAM_CHAT_ID;
   process.env.TELEGRAM_CHAT_ID = "-100";
-  check("WS: TELEGRAM_CHAT_ID allein → kein Workspace-Pairing", readWorkspacePairing(cwd) === null);
+  check("WS: TELEGRAM_CHAT_ID allein → kein Workspace-Pairing", readWorkspacePairing(cwd, computeSpaceId(cwd)) === null);
 
   // Proposal simulieren → confirm schreibt Workspace-Status additiv.
   const { token } = createPairing(cwd);
   consumePairing(cwd, token);
   markPairingProposed(cwd, "-555");
-  const r = confirmPairing(cwd, "-555", "sp-test");
-  const ws = readWorkspacePairing(cwd);
+  const spA = computeSpaceId(cwd);
+  const r = confirmPairing(cwd, "-555", spA);
+  const ws = readWorkspacePairing(cwd, spA);
   check("WS: confirm schreibt space/chatId/confirmedAt",
-    r.ok && ws?.space === "sp-test" && ws?.chatId === "-555" && !!ws?.confirmedAt);
+    r.ok && ws?.space === spA && ws?.chatId === "-555" && !!ws?.confirmedAt);
+  // Fremde/kopierte Workspace-Datei (falsche space) gilt NICHT als bestätigt.
+  fs.writeFileSync(path.join(cwd, ".mux", "telegram-workspace.json"), JSON.stringify({ space: "sp-falsch", chatId: "-555", confirmedAt: new Date().toISOString() }));
+  check("WS: falsche space → nicht bestätigt (null)", readWorkspacePairing(cwd, spA) === null);
   // Manuell gepaarte Chats in der Allowlist bleiben erhalten (additiv).
   check("WS: Allowlist-Eintrag bleibt (additiv)", isChatAllowed(cwd, "-555"));
   process.env.TELEGRAM_ALLOWED_CHATS = "-777";
@@ -69,7 +74,7 @@ const botUser = async () => "mybot";
   check("AP: pending → Status pending, Token unverändert", pend.status === "pending" && pend.token === p.token && pend.chatId === "-999");
 
   // Bestätigt → confirmed, kein neuer Link.
-  confirmPairing(cwd3, "-999", "sp-x");
+  confirmPairing(cwd3, "-999", computeSpaceId(cwd3));
   const conf = await ensureWorkspacePairing(cwd3, { token: "T", getUsername: botUser });
   check("AP: confirmed → Status confirmed", conf.status === "confirmed" && conf.chatId === "-999");
 }
@@ -139,7 +144,7 @@ const botUser = async () => "mybot";
   // Bereits bestätigter Workspace-Chat → Widget clear (undefined).
   const g = mkCwd();
   const pg = createPairing(g); consumePairing(g, pg.token); markPairingProposed(g, "-555");
-  confirmPairing(g, "-555", "sp-g");
+  confirmPairing(g, "-555", computeSpaceId(g));
   let gWidget = "unset";
   await runTelegramSessionSteps(g, {
     agentName: "orchestrator", token: "T",
@@ -170,7 +175,7 @@ const botUser = async () => "mybot";
   check("WIDGET: pending-Zustand zeigt Warten + confirm-Hinweis",
     Array.isArray(widget) && widget.some((l) => /Warte auf Bestätigung/.test(l)) && widget.some((l) => l.includes("-999")));
   // Bestätigung im selben Prozess → Listener rendert neu → confirmed → clear.
-  confirmPairing(cwd, "-999", "sp-e");
+  confirmPairing(cwd, "-999", computeSpaceId(cwd));
   await sleep(50); // async Listener
   check("WIDGET: bei Bestätigung clear (confirmed → undefined)", widget === undefined);
   disposed?.();
@@ -230,13 +235,43 @@ const botUser = async () => "mybot";
   const cwd = mkCwd();
   // Workspace-Chat A pairen.
   const pa = createPairing(cwd); consumePairing(cwd, pa.token); markPairingProposed(cwd, "-111");
-  confirmPairing(cwd, "-111", "sp-g");
+  confirmPairing(cwd, "-111", computeSpaceId(cwd));
   // Zusätzlicher Chat B per manuellem Flow (neuer Token, eigene Proposal, Confirm).
   const pb = createPairing(cwd); consumePairing(cwd, pb.token); markPairingProposed(cwd, "-222");
-  const rb = confirmPairing(cwd, "-222", "sp-g");
+  const rb = confirmPairing(cwd, "-222", computeSpaceId(cwd));
   check("MANUAL: zweiter Chat bestätigbar", rb.ok && isChatAllowed(cwd, "-222"));
   check("MANUAL: beide Chats in Allowlist", isChatAllowed(cwd, "-111") && isChatAllowed(cwd, "-222"));
-  check("MANUAL: Workspace-Status zeigt letzten Confirm (B)", readWorkspacePairing(cwd)?.chatId === "-222");
+  check("MANUAL: Workspace-Status zeigt letzten Confirm (B)", readWorkspacePairing(cwd, computeSpaceId(cwd))?.chatId === "-222");
+}
+
+// ─── H. Lifecycle: Cleanup bei wiederholtem Start (kein Listener-Leak/stale Widget) ───
+{
+  // Erster Start → Widget gesetzt (link-Zustand).
+  const cwd = mkCwd();
+  let w = "unset";
+  const res1 = await runTelegramSessionSteps(cwd, {
+    agentName: "orchestrator", token: "T",
+    ensureServerImpl: async () => true,
+    pollerImpl: () => ({ ok: true }),
+    setPairingWidget: (l) => { w = l; },
+    getUsername: botUser,
+  });
+  check("LIFE: erster Start → Widget gesetzt", Array.isArray(w));
+  // Cleanup vor zweitem Start: dispose + clear über den (neuen) Setter.
+  clearTelegramWidget(res1.dispose ?? null, (l) => { w = l; });
+  check("LIFE: Cleanup → Widget cleared", w === undefined);
+  // Zweiter Start mit Opt-out → kein neuer Listener, Zustand bleibt cleared.
+  const res2 = await runTelegramSessionSteps(cwd, {
+    agentName: "orchestrator", token: "T", autoPair: "0",
+    ensureServerImpl: async () => true,
+    pollerImpl: () => ({ ok: true }),
+    setPairingWidget: (l) => { w = l; },
+  });
+  check("LIFE: zweiter Start opt-out → Widget bleibt cleared, kein Listener",
+    res2.autoPair?.skipped === "opt-out" && w === undefined && !res2.dispose);
+  // Helper wirft auch bei defektem Dispose/Setter nicht.
+  clearTelegramWidget(() => { throw new Error("x"); }, () => { throw new Error("y"); });
+  check("LIFE: clearTelegramWidget wirft nie", true);
 }
 
 console.log(failures === 0 ? "\nALL AUTO-PAIRING TESTS PASSED" : `\n${failures} AUTO-PAIRING TEST(S) FAILED`);

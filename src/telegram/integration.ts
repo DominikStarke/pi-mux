@@ -67,6 +67,15 @@ export function startTelegramPoller(cwd: string, opts?: PollerStartOptions): Pol
   return { ok: false, warning: redactSecret(token, String(res?.error || "Poller-Start fehlgeschlagen (unbekannter Fehler)")) };
 }
 
+/** Lifecycle-Räumarbeit bei wiederholtem session_start (/new, /reload): vorherigen
+ *  Pairing-Listener disposen und das alte Widget über den NEUEN ctx löschen,
+ *  bevor runTelegramSessionSteps läuft — sonst Listener-Leak/stale Widget bei
+ *  Opt-out oder Agentenwechsel. Wirft nie. */
+export function clearTelegramWidget(prevDispose: (() => void) | null, setPairingWidget?: (lines: string[] | undefined) => void): void {
+  try { prevDispose?.(); } catch { /* Listener schon weg */ }
+  try { setPairingWidget?.(undefined); } catch { /* Widget optional */ }
+}
+
 // ─── Session-Schritte: Server → Poller → Auto-Pairing (+ pi-Widget) ───────────
 
 export type SessionStepsOpts = {

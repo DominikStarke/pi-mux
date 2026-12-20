@@ -99,6 +99,12 @@ das elternlose `TELEGRAM_ROUTE_TO`-Ziel (Default orchestrator) ein pi-Widget
   kein parent, kein bestätigter Workspace-Chat. Fehler kippen session_start nie
   (Warning, Token redigiert). Manuelles `telegram_pairing_start` bleibt für
   Zusatz-Chats nutzbar.
+- Widget-Liveness: pending/link-Zustände werden beim nächsten Render/Start
+  aktualisiert — der Poller ist ein eigener Prozess und kann den pi-Prozess
+  nicht direkt informieren; der Confirm→Clear-Pfad läuft im selben
+  Prozess über die Change-Registry. Bei wiederholtem session_start (/new,
+  /reload) dispost `clearTelegramWidget` den alten Listener und löscht das
+  Widget über den neuen ctx (kein Leak/stale Widget).
 
 ## Ownership / Dateien
 

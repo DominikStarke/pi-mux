@@ -23,7 +23,7 @@ import { statusUpsert, statusRemove } from "./status.ts";
 import { readContextUsage } from "./context-usage.ts";
 import registerWebTools from "./tools/web.ts";
 import registerTelegramTools from "./tools/telegram.ts";
-import { runTelegramSessionSteps } from "./telegram/integration.ts";
+import { runTelegramSessionSteps, clearTelegramWidget } from "./telegram/integration.ts";
 import { stripMuxReplyNote } from "./message.ts";
 import {
   ensureServer,
@@ -87,8 +87,9 @@ export default function (pi: ExtensionAPI) {
   // with BRAVE_API_KEY. Anyone without it simply does not see it (agent defs
   // filter via the tools: list).
   registerWebTools(pi);
-  // Telegram tool (src/tools/telegram.ts): registers only with TELEGRAM_BOT_TOKEN +
-  // TELEGRAM_CHAT_ID in the environment (same graceful pattern as web_search).
+  // Telegram tool (src/tools/telegram.ts): registriert ab TELEGRAM_BOT_TOKEN
+  // (First-Chat-Fix: Pairing-Tools mit Token allein; send/invite melden
+  // Konfigurationsfehler beim Call, ohne Ziel-Chat konfiguriert).
   registerTelegramTools(pi, Type);
 
   // Render incoming messages cleanly: instead of a "[mux-message]" header +
@@ -237,14 +238,19 @@ export default function (pi: ExtensionAPI) {
     //     session_shutdown NICHT gestoppt. Zusätzlich: Workspace-Auto-Pairing
     //     (pi-Widget über ctx.ui.setWidget, NICHT als Modellnachricht) — nur
     //     NACH Poller-Start und nur für das elternlose ROUTE_TO-Ziel; wirft nie.
+    //     Bei wiederholtem Start (/new, /reload) vorherigen Listener disposen und
+    //     das alte Widget über den neuen ctx löschen (kein Leak/stale Widget).
+    const setPairingWidget = (lines: string[] | undefined) => {
+      try { ctx.ui.setWidget("mux-telegram-pairing", lines, { placement: "aboveEditor" }); }
+      catch { /* nicht-interaktiver Modus: Widget ist optional */ }
+    };
+    clearTelegramWidget(telegramWidgetDispose, setPairingWidget);
+    telegramWidgetDispose = null;
     const tgSteps = await runTelegramSessionSteps(cwd, {
       agentName: name,
       hasParent: !!agentDef?.parent,
       notify: (m, t) => ctx.ui.notify(`mux: ${m}`, t ?? "warning"),
-      setPairingWidget: (lines) => {
-        try { ctx.ui.setWidget("mux-telegram-pairing", lines, { placement: "aboveEditor" }); }
-        catch { /* nicht-interaktiver Modus: Widget ist optional */ }
-      },
+      setPairingWidget,
     });
     telegramWidgetDispose = tgSteps.dispose ?? null;
 

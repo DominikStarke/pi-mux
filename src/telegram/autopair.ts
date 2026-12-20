@@ -59,8 +59,8 @@ export async function ensureWorkspacePairing(cwd: string, opts?: {
   const alive = opts?.alive ?? pidAlive;
   const now = opts?.now ?? (() => Date.now());
   try {
-    // Bereits bestätigter Workspace-Chat → nichts zu tun.
-    const ws = readWorkspacePairing(cwd);
+    // Bereits bestätigter Workspace-Chat (space-validiert) → nichts zu tun.
+    const ws = readWorkspacePairing(cwd, computeSpaceId(cwd));
     if (ws) return { status: "confirmed", chatId: ws.chatId };
 
     // Kurzlebige Workspace-Lock: lebender fremder Holder → diese Instance
@@ -111,7 +111,7 @@ export async function pairingWidgetState(cwd: string, opts?: {
   getUsername?: () => Promise<string | null>;
   now?: () => number;
 }): Promise<WidgetState> {
-  const ws = readWorkspacePairing(cwd);
+  const ws = readWorkspacePairing(cwd, computeSpaceId(cwd));
   if (ws) return { kind: "confirmed" };
   const r = await ensureWorkspacePairing(cwd, { token: opts?.token, getUsername: opts?.getUsername, now: opts?.now });
   if (r.status === "pending") return { kind: "pending", chatId: r.chatId };
