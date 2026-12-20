@@ -16,8 +16,8 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | `context-usage.ts` | Kontextauslastung-Helper (reine Funktionen): `readContextUsage(ctx)` liest pi's `ctx.getContextUsage()` (Validierung, keine Eigen-Schätzung), `isStaleUsage` (>15 min), `formatContextUsage` → `[ctx …]`-Anzeige für list_agents; wirft nie |
 | `handoffs.ts` | Handoff notes per task in `<cwd>/.mux/handoffs/<task>.md` (pure fs/path functions) |
 | `tools/web.ts` | Web tools: `web_fetch` (Jina Reader, no key) + `web_search` (Brave, only with `BRAVE_API_KEY`) |
-| `tools/telegram.ts` | Telegram tools: `telegram_send`, `telegram_invite_link`, `telegram_pairing_start`, `telegram_pairing_confirm` (only with `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID`) |
-| `telegram/*.ts` | Telegram-Ingress: `shared` (Pure-Helpers: Redaction, Allowlist, Replies, Pairing), `lock` (atomare Ownership-Locks), `poller` (getUpdates-Core), `runtime` (ensurePoller + Standalone-Loop), `ingress` (Server-Handler für `POST /ingress/telegram`), `integration` (Poller-Start aus der Session) |
+| `tools/telegram.ts` | Telegram tools: `telegram_send`, `telegram_invite_link`, `telegram_pairing_start`, `telegram_pairing_confirm` (registrieren ab `TELEGRAM_BOT_TOKEN`; First-Chat-Fix: send/invite melden Konfigurationsfehler beim Call, ohne Ziel-Chat konfiguriert) |
+| `telegram/*.ts` | Telegram-Ingress: `shared` (Pure-Helpers: Redaction, Allowlist, Replies, Pairing, Workspace-Status, Change-Registry), `api` (tgApi/getMe geteilt), `lock` (atomare Ownership-Locks), `poller` (getUpdates-Core), `runtime` (ensurePoller + Standalone-Loop), `autopair` (Workspace-Auto-Pairing + Widget-State), `ingress` (Server-Handler für `POST /ingress/telegram`), `integration` (Session-Schritte: Server→Poller→Auto-Pairing + pi-Widget) |
 | `secrets.ts` | Loads `~/.pi/agent/mux.env` (KEY=VALUE) into `process.env`; the real environment always wins |
 | `test/test-message.mjs` | Standalone smoke test (repo-root `test/`): `node test/test-message.mjs` (Node ≥ 23.6); own test server; port via `MUX_TEST_PORT` |
 | `test/test-context-usage.mjs`, `test/test-telegram-integration.mjs` | Standalone-Tests für die Kontextauslastung und die Poller-Integration (injizierter Starter, keine Locks/Children) |
@@ -54,14 +54,18 @@ Internal design — for contributors / anyone debugging. End-user guide: the
    `<repo>/agents/<name>`. The project always wins. Fields: `Name:`, `parent:`,
    `tools:`, `rooms:`, `skills:`, `prompts:`, `mcp:`, `prompt: |`, `model:`,
    `thinking:`. Unknown fields are ignored.
-7. **Telegram-Ingress (opt-in)**: after the server is confirmed reachable,
-   `startTelegramPoller()` (`telegram/integration.ts`) starts the poller — only
-   with `TELEGRAM_POLL=1`, otherwise completely silent; failures become a warning
-   (token redacted) and never fail the session start. The poller is workspace-wide
-   and detached like the server, so `session_shutdown` stops nothing. Its
-   deliveries enter through `POST /ingress/telegram` and pass the normal
-   space+family filters, so only parent-less agents are reachable (see
-   [docs/telegram-setup.md](telegram-setup.md)).
+7. **Telegram-Ingress (opt-in)**: nach bestätigtem Serveraufruf startet
+   `runTelegramSessionSteps()` (`telegram/integration.ts`) in der Reihenfolge
+   Server → Poller → Auto-Pairing. Der Poller läuft nur mit `TELEGRAM_POLL=1`,
+   sonst komplett still; Fehler werden als Warning gemeldet (Token redigiert)
+   und lassen den Session-Start nie kippen. Das Workspace-Auto-Pairing
+   (`telegram/autopair.ts`) zeigt auf dem elternlosen `TELEGRAM_ROUTE_TO`-Ziel
+   (Default orchestrator, Opt-out `TELEGRAM_AUTO_PAIR=0`) ein pi-Widget
+   (`ctx.ui.setWidget`, keine Modellnachricht) mit Pairing-Link/QR/Ablauf;
+   gültige Tokens werden wiederverwendet, pending-Proosals nicht überschrieben,
+   bei Bestätigung cleared das Widget (`.mux/telegram-workspace.json`).
+   Zustellungen laufen durch `POST /ingress/telegram` und die üblichen
+   space+family-Filter (siehe [docs/telegram-setup.md](telegram-setup.md)).
 
 ## Delivery — at-least-once with Outbox, Ack, Redelivery
 

@@ -107,6 +107,28 @@ like the mux server and is not stopped when a session ends.
   `TELEGRAM_ALLOWED_CHATS`/`TELEGRAM_CHAT_ID` or by confirming the chat with
   `telegram_pairing_confirm`; being a member of the chat is never enough.
 
+### Workspace auto-pairing (default on)
+
+With `TELEGRAM_POLL=1` the routed parent-less target agent (default
+`orchestrator`) shows a pairing **widget** (pi UI above the editor — not a model
+message) after the poller starts:
+
+- the pairing deep link + QR + expiry; a valid open token is **reused** across
+  restarts (never replaced on every start), a pending proposal is never
+  overwritten by a new token, expired tokens are re-created;
+- a short-lived workspace lock prevents competing processes from generating
+  conflicting links;
+- once the chat is confirmed (`telegram_pairing_confirm`), the workspace status
+  `.mux/telegram-workspace.json` (space/chatId/confirmedAt) is written
+  additively (other allowlisted chats stay untouched) and the widget clears;
+  `TELEGRAM_CHAT_ID` alone does **not** count as a workspace pairing;
+- opt-out: `TELEGRAM_AUTO_PAIR=0`. The manual `telegram_pairing_start` remains
+  for additional chats (their confirmations are also allowlisted additively).
+
+Pairing tools register with the bot token alone (first-chat fix): with a token
+only, `telegram_send`/`telegram_invite_link` report a configuration error at
+call time when no target chat is configured, instead of silently not registering.
+
 > **Note:** tools register at extension load (factory), not per `/reload`.
 > After adding tools to a def, start the agent fresh (or `/new`) —
 > a plain `/reload` will not surface the new tools.

@@ -104,15 +104,16 @@ for (const bad of [undefined, null, false, "ok", 0]) {
   const src = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
   const iImport = src.indexOf('from "./telegram/integration.ts"');
   const iServer = src.indexOf("await ensureServer(cwd)");
-  const iPoller = src.indexOf("startTelegramPoller(cwd)");
-  const iWarn = src.indexOf("tg.warning");
+  const iSteps = src.indexOf("runTelegramSessionSteps(cwd");
   check("INDEX: Helper importiert", iImport > 0);
-  check("INDEX: Poller-Start NACH ensureServer", iServer > 0 && iPoller > iServer);
-  check("INDEX: warning → ctx.ui.notify", iWarn > iPoller && /tg\.warning[\s\S]{0,120}ctx\.ui\.notify/.test(src));
+  check("INDEX: Telegram-Schritte NACH ensureServer", iServer > 0 && iSteps > iServer);
+  check("INDEX: Schritte verdrahten notify + Widget",
+    /runTelegramSessionSteps\(cwd[\s\S]{0,400}ctx\.ui\.notify/.test(src)
+    && src.includes('ctx.ui.setWidget("mux-telegram-pairing"'));
   check("INDEX: kein Poller-Stopp bei session_shutdown",
     !/session_shutdown[\s\S]{0,400}(stopTelegram|killPoller|stopPoller)/.test(src));
   const shutdown = src.slice(src.indexOf('pi.on("session_shutdown"'));
-  check("INDEX: session_shutdown erwähnt keinen Poller", !shutdown.includes("telegram"));
+  check("INDEX: session_shutdown räumt Widget-Listener ab", shutdown.includes("telegramWidgetDispose"));
 }
 
 console.log(failures === 0 ? "\nALL TESTS PASSED" : `\n${failures} TEST(S) FAILED`);

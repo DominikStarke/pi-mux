@@ -9,8 +9,10 @@ Deep-Link. Discord ist NICHT Teil dieses Umfangs.
 
 - **Tool-Ebene** (`src/tools/telegram.ts`, Extension-Prozess): `telegram_send`
   (bestehend, erweitert), `telegram_invite_link`, `telegram_pairing_start`,
-  `telegram_pairing_confirm`. Registrierung UNVERÄNDERT geate: nur wenn
-  `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` gesetzt (graceful, wie web_search).
+  `telegram_pairing_confirm`. Registrierung: ab `TELEGRAM_BOT_TOKEN` (graceful,
+  wie web_search). First-Chat-Fix: Pairing-Tools registrieren mit dem Token
+  allein; send/invite melden beim Call einen Konfigurationsfehler, wenn kein
+  Ziel-Chat konfiguriert ist (statt beim Registrieren komplett zu verschwinden).
 - **Poller-Ebene** (`src/telegram/runtime.ts` = Ownership/Start, `src/telegram/poller.ts` = Poll-Core, separater detached Prozess):
   `getUpdates`-Longpoll, Offset-Persistenz, Allowlist/Pairing-Prüfung,
   Lieferung per `POST /ingress/telegram` an den laufenden mux-Server.
@@ -41,10 +43,11 @@ index-Integration verdrahtet (Opt-in `TELEGRAM_POLL=1`).
 
 ```
 TELEGRAM_BOT_TOKEN=<bot token>          # Pflicht (Tools + Poller)
-TELEGRAM_CHAT_ID=<default chat id>      # Pflicht für Tool-Gate
+TELEGRAM_CHAT_ID=<default chat id>      # optional — Default-Ziel (First-Chat-Fix)
 TELEGRAM_ALLOWED_CHATS=<id1,id2,...>    # optional, zusätzliche Chats
-TELEGRAM_ROUTE_TO=orchestrator          # optionales Ingress-Ziel (Default orchestrator)
+TELEGRAM_ROUTE_TO=orchestrator          # Ingress-/Auto-Pairing-Ziel (Default orchestrator)
 TELEGRAM_POLL=1                         # Opt-in für den Poller
+TELEGRAM_AUTO_PAIR=0                    # Opt-out Workspace-Auto-Pairing (default an)
 TELEGRAM_POLL_INTERVAL_MS               # (reserviert)
 ```
 Allowlist-Regel: nur EXPLIZIT konfigurierte IDs (Env + bestätigte Pairing-Chats
@@ -78,16 +81,38 @@ in `.mux/telegram-allowlist.json`) — niemals automatisch der zuletzt aktive Ch
   Ingress ist loopback-only und validiert die Payload (400 bei fehlenden Feldern).
 - Externe Inhalte bleiben als externe Nachrichten erkennbar (`from: "telegram"`).
 
+## Workspace-Auto-Pairing
+
+Nach erfolgreichem Poller-Start (`runTelegramSessionSteps` in
+`telegram/integration.ts`, Reihenfolge Server → Poller → Auto-Pairing) zeigt
+das elternlose `TELEGRAM_ROUTE_TO`-Ziel (Default orchestrator) ein pi-Widget
+(`ctx.ui.setWidget`, keine Modellnachricht) mit Pairing-Link/QR/Ablauf:
+
+- `telegram/autopair.ts`: gültiger offener Token wird wiederverwendet; pending
+  Proposal wird nie überschrieben; expired darf neu erzeugt werden; eine
+  kurzlebige Workspace-Lock (O_EXCL) verhindert konkurrierende Links.
+- Bestätigung (`telegram_pairing_confirm`) schreibt den Workspace-Status
+  `.mux/telegram-workspace.json` (space/chatId/confirmedAt) ADDITIV (Allowlist/
+  manuelle Chats bleiben unangetastet) und cleared das Widget (Change-Registry
+  `onPairingChanged`). `TELEGRAM_CHAT_ID` allein zählt NICHT als Pairing.
+- Bedingungen: `TELEGRAM_POLL=1`, `TELEGRAM_AUTO_PAIR≠0`, Ziel-Name passt,
+  kein parent, kein bestätigter Workspace-Chat. Fehler kippen session_start nie
+  (Warning, Token redigiert). Manuelles `telegram_pairing_start` bleibt für
+  Zusatz-Chats nutzbar.
+
 ## Ownership / Dateien
 
-- `src/telegram/shared.ts` — pure Helpers (Allowlist/Replies/Pairing/Redaction/Frame-Text), geteilt von Tool + Poller.
+- `src/telegram/shared.ts` — pure Helpers (Allowlist/Replies/Pairing/Redaction/Frame-Text/Workspace-Status/Change-Registry), geteilt von Tool + Poller.
+- `src/telegram/api.ts` — tgApi/getMe (eine Implementierung, geteilt).
 - `src/telegram/lock.ts` — Lock-Primitiv (O_EXCL, Ownership-Refresh).
 - `src/telegram/poller.ts` — Poll-Core (`pollTelegramUpdates`, offset-Semantik, Ingress-POST), bewusst klein.
 - `src/telegram/runtime.ts` — `ensurePoller`, Lock-Ownership/Handoff, Standalone-start (`node src/telegram/runtime.ts`).
+- `src/telegram/autopair.ts` — Workspace-Auto-Pairing (Token-Reuse/Pending/Expiry, Workspace-Lock, Widget-State).
 - `src/telegram/ingress.ts` — Ingress-Handler-Factory (DI: conns/resolveTarget/…).
+- `src/telegram/integration.ts` — `startTelegramPoller` + `runTelegramSessionSteps` (Server→Poller→Auto + Widget).
 - `src/server.ts` — nur Route + Wiring der Ingress-Factory.
-- `src/tools/telegram.ts` — Tools (Gate unverändert).
-- Tests: `test/test-telegram.mjs` (core), `test/test-telegram-tools.mjs` (tools).
+- `src/tools/telegram.ts` — Tools (Gate: Token allein; send/invite mit Konfigurationsfehler beim Call).
+- Tests: `test/test-telegram.mjs` (core), `test/test-telegram-tools.mjs` (tools), `test/test-telegram-autopair.mjs` (auto-pairing).
 
 ## Bekannte Limitationen
 

@@ -23,7 +23,7 @@ import { statusUpsert, statusRemove } from "./status.ts";
 import { readContextUsage } from "./context-usage.ts";
 import registerWebTools from "./tools/web.ts";
 import registerTelegramTools from "./tools/telegram.ts";
-import { startTelegramPoller } from "./telegram/integration.ts";
+import { runTelegramSessionSteps } from "./telegram/integration.ts";
 import { stripMuxReplyNote } from "./message.ts";
 import {
   ensureServer,
@@ -43,6 +43,8 @@ import {
 export default function (pi: ExtensionAPI) {
   let session: SessionInfo | null = null;
   let state: TalkState = { active: false, runBusy: false };
+  // Unsubscribe des Telegram-Pairing-Widget-Listeners (session_shutdown).
+  let telegramWidgetDispose: (() => void) | null = null;
   // Active agent definition (MUX_AGENT) — set at session_start and
   // read by the before_agent_start handler.
   let agentDef: AgentDef | null = null;
@@ -232,9 +234,19 @@ export default function (pi: ExtensionAPI) {
     //     passiert nichts (komplett still). Fehler/Exceptions werden als Warning
     //     gemeldet (Token redigiert) und kippen den Start NICHT. Der Poller lebt
     //     wie der Server workspace-weit detached weiter und wird bei
-    //     session_shutdown NICHT gestoppt.
-    const tg = startTelegramPoller(cwd);
-    if (tg.warning) ctx.ui.notify(`mux: ${tg.warning}`, "warning");
+    //     session_shutdown NICHT gestoppt. Zusätzlich: Workspace-Auto-Pairing
+    //     (pi-Widget über ctx.ui.setWidget, NICHT als Modellnachricht) — nur
+    //     NACH Poller-Start und nur für das elternlose ROUTE_TO-Ziel; wirft nie.
+    const tgSteps = await runTelegramSessionSteps(cwd, {
+      agentName: name,
+      hasParent: !!agentDef?.parent,
+      notify: (m, t) => ctx.ui.notify(`mux: ${m}`, t ?? "warning"),
+      setPairingWidget: (lines) => {
+        try { ctx.ui.setWidget("mux-telegram-pairing", lines, { placement: "aboveEditor" }); }
+        catch { /* nicht-interaktiver Modus: Widget ist optional */ }
+      },
+    });
+    telegramWidgetDispose = tgSteps.dispose ?? null;
 
     // 4. Start receiving (tools are already registered).
     state = { active: true, runBusy: false };
@@ -309,6 +321,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_shutdown", async () => {
     if (session) statusRemove(session.cwd, session.name);
     stopReceiving(state);
+    telegramWidgetDispose?.();
+    telegramWidgetDispose = null;
     // The server keeps running: it is shared by all sessions in the workspace.
   });
 }
