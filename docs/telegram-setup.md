@@ -110,26 +110,33 @@ like the mux server and is not stopped when a session ends.
 ### Workspace auto-pairing (default on)
 
 With `TELEGRAM_POLL=1` the routed parent-less target agent (default
-`orchestrator`) shows a pairing **widget** (pi UI above the editor — not a model
-message) after the poller starts:
+`orchestrator`) shows a pairing **chat message** (a normal, expandable pi chat
+message — not a widget) after the poller starts:
 
-- the pairing deep link + QR + expiry; a valid open token is **reused** across
-  restarts (never replaced on every start), a pending proposal is never
-  overwritten by a new token, expired tokens are re-created;
+- collapsed: short hint; expanded: the full pairing deep link + QR + expiry —
+  the QR is NOT subject to the 10-line widget limit in the chat history;
+- the model content is a short token-free hint; link/QR/token live only in the
+  renderer details/UI, and the message is sent with `triggerTurn:false` (it
+  starts no turn);
+- a valid open token is **reused** across restarts (never replaced on every
+  start), a pending proposal is never overwritten by a new token, expired
+  tokens are re-created;
 - a short-lived workspace lock prevents competing processes from generating
   conflicting links;
+- per-session dedup via sessionManager entries: `/reload` (same session) shows
+  no duplicates; `/new` (new session) may re-show a still-valid token;
 - once the chat is confirmed (`telegram_pairing_confirm`), the workspace status
   `.mux/telegram-workspace.json` (space/chatId/confirmedAt) is written
-  additively (other allowlisted chats stay untouched) and the widget clears;
-  `TELEGRAM_CHAT_ID` alone does **not** count as a workspace pairing;
+  additively (other allowlisted chats stay untouched); pending/confirm produce
+  no duplicate QR message; `TELEGRAM_CHAT_ID` alone does **not** count as a
+  workspace pairing;
 - opt-out: `TELEGRAM_AUTO_PAIR=0`. The manual `telegram_pairing_start` remains
   for additional chats (their confirmations are also allowlisted additively).
 
-> Widget note: pending/link states refresh at the next render/start — the
-> poller is a separate process and cannot ping the pi process directly; the
-> confirm→clear path works in-process. On repeated session start (`/new`,
-> `/reload`) the old listener is disposed and the widget cleared via the new
-> context (no stale widget / listener leak).
+> Note: the old truncated pairing widget is cleared on every start (no new
+> widget, no widget listener). The poller is a separate process and cannot ping
+> the pi process directly — the confirm path works in-process via the pairing
+> flow itself (no listener leak).
 
 Pairing tools register with the bot token alone (first-chat fix): with a token
 only, `telegram_send`/`telegram_invite_link` report a configuration error at

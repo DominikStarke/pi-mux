@@ -24,6 +24,7 @@ import { readContextUsage } from "./context-usage.ts";
 import registerWebTools from "./tools/web.ts";
 import registerTelegramTools from "./tools/telegram.ts";
 import { runTelegramSessionSteps, clearTelegramWidget } from "./telegram/integration.ts";
+import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingAlreadyShown, pairingChatRenderData } from "./telegram/chat.ts";
 import { stripMuxReplyNote } from "./message.ts";
 import {
   ensureServer,
@@ -104,6 +105,20 @@ export default function (pi: ExtensionAPI) {
     box.addChild(new Text(body, 0, 0));
     if (opts?.expanded && (d.id || d.ts)) {
       box.addChild(new Text(theme.fg("dim", `  ${d.ts ?? ""} ${d.id ?? ""}`), 0, 0));
+    }
+    return box;
+  });
+
+  // Auto-Pairing als aufklappbare Chat-Nachricht (kein Widget — pi-1.10 schneidet
+  // Widget-Arrays bei 10 Zeilen ab; Renderer werden NICHT gesliced): collapsed kurz,
+  // expanded voller QR ohne Limit. Modell-Content bleibt token-/QR-frei (details
+  // gehen nicht in den LLM-Kontext).
+  pi.registerMessageRenderer(PAIRING_CHAT_TYPE, (message: any, opts: any, theme: any) => {
+    const { headline, lines } = pairingChatRenderData(message, opts?.expanded);
+    const box = new Box(opts?.outputPad ?? 0, 1, (t: any) => theme.bg("customMessageBg", t));
+    box.addChild(new Text(theme.fg("accent", headline), 0, 0));
+    if (opts?.expanded) {
+      for (const line of lines) box.addChild(new Text(line, 0, 0));
     }
     return box;
   });
@@ -236,23 +251,28 @@ export default function (pi: ExtensionAPI) {
     //     gemeldet (Token redigiert) und kippen den Start NICHT. Der Poller lebt
     //     wie der Server workspace-weit detached weiter und wird bei
     //     session_shutdown NICHT gestoppt. Zusätzlich: Workspace-Auto-Pairing
-    //     (pi-Widget über ctx.ui.setWidget, NICHT als Modellnachricht) — nur
-    //     NACH Poller-Start und nur für das elternlose ROUTE_TO-Ziel; wirft nie.
-    //     Bei wiederholtem Start (/new, /reload) vorherigen Listener disposen und
-    //     das alte Widget über den neuen ctx löschen (kein Leak/stale Widget).
-    const setPairingWidget = (lines: string[] | undefined) => {
+    //     als aufklappbare CHAT-NACHRICHT (src/telegram/chat.ts, triggerTurn:false) —
+    //     nur NACH Poller-Start und nur für das elternlose ROUTE_TO-Ziel; wirft nie.
+    //     Das alte truncated Widget wird bei JEDEM Start gecleart (kein neues Widget,
+    //     kein Listener); Dedup pro pi-Session über sessionManager-Einträge (Token):
+    //     /reload zeigt keine Duplikate, /new darf einen gültigen Token erneut zeigen.
+    clearTelegramWidget(telegramWidgetDispose, (lines) => {
       try { ctx.ui.setWidget("mux-telegram-pairing", lines, { placement: "aboveEditor" }); }
       catch { /* nicht-interaktiver Modus: Widget ist optional */ }
-    };
-    clearTelegramWidget(telegramWidgetDispose, setPairingWidget);
+    });
     telegramWidgetDispose = null;
     const tgSteps = await runTelegramSessionSteps(cwd, {
       agentName: name,
       hasParent: !!agentDef?.parent,
       notify: (m, t) => ctx.ui.notify(`mux: ${m}`, t ?? "warning"),
-      setPairingWidget,
     });
-    telegramWidgetDispose = tgSteps.dispose ?? null;
+    telegramWidgetDispose = null; // Schritte registrieren keinen Listener mehr.
+    const apState = tgSteps.autoPair?.ran ? tgSteps.autoPair.state : undefined;
+    const apMsg = apState ? buildPairingChatMessage(apState) : null;
+    const apToken = apMsg?.details?.token;
+    if (apMsg && apToken && !pairingAlreadyShown(ctx.sessionManager?.getEntries?.() ?? [], apToken)) {
+      pi.sendMessage(apMsg, { triggerTurn: false });
+    }
 
     // 4. Start receiving (tools are already registered).
     state = { active: true, runBusy: false };

@@ -109,9 +109,11 @@ for (const bad of [undefined, null, false, "ok", 0]) {
   check("INDEX: Telegram-Schritte NACH ensureServer", iServer > 0 && iSteps > iServer);
   const iClear = src.indexOf("clearTelegramWidget(telegramWidgetDispose");
   check("INDEX: Lifecycle-Cleanup VOR den Schritten", iClear > 0 && iClear < iSteps);
-  check("INDEX: Schritte verdrahten notify + Widget",
-    /runTelegramSessionSteps\(cwd[\s\S]{0,400}ctx\.ui\.notify/.test(src)
-    && src.includes('ctx.ui.setWidget("mux-telegram-pairing"'));
+  check("INDEX: Schritte verdrahten notify", /runTelegramSessionSteps\(cwd[\s\S]{0,400}ctx\.ui\.notify/.test(src));
+  check("INDEX: Auto-Pairing als Chat-Nachricht (triggerTurn false + Renderer)",
+    src.includes("pi.sendMessage(apMsg, { triggerTurn: false })") && src.includes("registerMessageRenderer(PAIRING_CHAT_TYPE"));
+  check("INDEX: kein Widget für die neue Anzeige (nur altes Cleanup)",
+    !src.includes("setPairingWidget") && src.includes("clearTelegramWidget(telegramWidgetDispose"));
   check("INDEX: kein Poller-Stopp bei session_shutdown",
     !/session_shutdown[\s\S]{0,400}(stopTelegram|killPoller|stopPoller)/.test(src));
   const shutdown = src.slice(src.indexOf('pi.on("session_shutdown"'));

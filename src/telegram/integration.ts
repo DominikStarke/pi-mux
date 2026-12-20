@@ -18,8 +18,8 @@
  * session_shutdown — gestoppt wird hier NICHTS (kein Stop/Kill).
  */
 import { ensurePoller } from "./runtime.ts";
-import { redactSecret, onPairingChanged } from "./shared.ts";
-import { pairingWidgetState, pairingWidgetLines, type WidgetState } from "./autopair.ts";
+import { redactSecret } from "./shared.ts";
+import { pairingWidgetState, type WidgetState } from "./autopair.ts";
 
 export type PollerStartOutcome = {
   /** true = Poller-Spawn angestoßen (oder bereits laufend). */
@@ -100,14 +100,11 @@ export type SessionStepsOpts = {
   /** getUsername-Injection (Tests: kein echtes getMe). */
   getUsername?: () => Promise<string | null>;
   notify?: (msg: string, type?: "info" | "warning" | "error") => void;
-  setPairingWidget?: (lines: string[] | undefined) => void;
 };
 
 export type SessionStepsResult = {
   poller?: PollerStartOutcome;
   autoPair?: { ran: boolean; skipped?: string; state?: WidgetState };
-  /** Unsubscribe des Pairing-Listeners (session_shutdown). */
-  dispose?: () => void;
 };
 
 /**
@@ -115,9 +112,9 @@ export type SessionStepsResult = {
  * Wirft NIE; Fehler werden als Warning gemeldet (Token redigiert). Auto-Pairing
  * läuft nur wenn: Server ok, Poller aktiv (TELEGRAM_POLL=1), TELEGRAM_AUTO_PAIR≠0,
  * Agent ist das ROUTE_TO-Ziel (Default orchestrator), Agent hat kein parent und
- * kein bestätigter Workspace-Chat existiert. Das pi-Widget wird NICHT als
- * Modellnachricht gesendet, sondern via setPairingWidget (string[]/undefined)
- * gepflegt; bei Bestätigung (emitPairingChanged) wird es neu gerendert/cleared.
+ * kein bestätigter Workspace-Chat existiert. Der State wird zurückgegeben —
+ * die Anzeige erfolgt als Chat-Nachricht im Aufrufer (index.ts + chat.ts),
+ * NICHT als Widget und OHNE Listener.
  */
 export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpts = {}): Promise<SessionStepsResult> {
   const token = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
@@ -149,15 +146,11 @@ export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpt
     if (opts.hasParent) { out.autoPair = { ran: false, skipped: "parent-deklariert" }; return out; }
 
     const widgetState = opts.widgetStateImpl ?? ((c: string) => pairingWidgetState(c, { token, getUsername: opts.getUsername }));
-    const render = async () => {
-      const state = await widgetState(cwd);
-      opts.setPairingWidget?.(pairingWidgetLines(state));
-      return state;
-    };
-    const state = await render();
+    const state = await widgetState(cwd);
     out.autoPair = { ran: true, state };
-    // Bestätigung (Tool im selben Prozess) → Widget neu rendern/clear.
-    out.dispose = onPairingChanged(() => { render().catch(() => {}); });
+    // Hinweis: KEIN Widget-Listener mehr — die Anzeige erfolgt als Chat-
+    // Nachricht (src/telegram/chat.ts) im Aufrufer (index.ts); Confirm läuft
+    // ohne Listener über den Pairing-Flow selbst.
   } catch (e: any) {
     out.autoPair = { ran: false, skipped: "fehler" };
     notify(redactSecret(token, `Auto-Pairing fehlgeschlagen: ${String(e?.message || e)}`), "warning");

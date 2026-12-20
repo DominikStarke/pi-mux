@@ -85,26 +85,33 @@ in `.mux/telegram-allowlist.json`) — niemals automatisch der zuletzt aktive Ch
 
 Nach erfolgreichem Poller-Start (`runTelegramSessionSteps` in
 `telegram/integration.ts`, Reihenfolge Server → Poller → Auto-Pairing) zeigt
-das elternlose `TELEGRAM_ROUTE_TO`-Ziel (Default orchestrator) ein pi-Widget
-(`ctx.ui.setWidget`, keine Modellnachricht) mit Pairing-Link/QR/Ablauf:
+das elternlose `TELEGRAM_ROUTE_TO`-Ziel (Default orchestrator) eine aufklappbare
+**Chat-Nachricht** (`telegram/chat.ts`, eigener Renderer; KEIN Widget — pi-1.10
+schneidet Widget-Arrays bei 10 Zeilen ab, Renderer werden nicht gesliced):
 
+- collapsed: kurzer Hinweis; expanded: voller Pairing-Link + QR + Ablauf ohne
+  10-Zeilen-Limit im Chat-Verlauf.
+- Modell-Content ist ein kurzer tokenfreier Hinweis; Link/QR/Token stehen nur in
+  den Renderer-Details/UI (gehen nicht in den LLM-Kontext); Versand mit
+  `triggerTurn:false` (startet keinen Turn).
 - `telegram/autopair.ts`: gültiger offener Token wird wiederverwendet; pending
   Proposal wird nie überschrieben; expired darf neu erzeugt werden; eine
   kurzlebige Workspace-Lock (O_EXCL) verhindert konkurrierende Links.
 - Bestätigung (`telegram_pairing_confirm`) schreibt den Workspace-Status
   `.mux/telegram-workspace.json` (space/chatId/confirmedAt) ADDITIV (Allowlist/
-  manuelle Chats bleiben unangetastet) und cleared das Widget (Change-Registry
-  `onPairingChanged`). `TELEGRAM_CHAT_ID` allein zählt NICHT als Pairing.
+  manuelle Chats bleiben unangetastet). pending/confirm erzeugen keine doppelte
+  QR-Nachricht. `TELEGRAM_CHAT_ID` allein zählt NICHT als Pairing.
+- Dedup pro pi-Session über sessionManager-Einträge (customType + details.token):
+  `/reload` (gleiche Session) keine Duplikate; `/new` (neue Session) darf einen
+  gültigen Token erneut anzeigen.
 - Bedingungen: `TELEGRAM_POLL=1`, `TELEGRAM_AUTO_PAIR≠0`, Ziel-Name passt,
   kein parent, kein bestätigter Workspace-Chat. Fehler kippen session_start nie
   (Warning, Token redigiert). Manuelles `telegram_pairing_start` bleibt für
-  Zusatz-Chats nutzbar.
-- Widget-Liveness: pending/link-Zustände werden beim nächsten Render/Start
-  aktualisiert — der Poller ist ein eigener Prozess und kann den pi-Prozess
-  nicht direkt informieren; der Confirm→Clear-Pfad läuft im selben
-  Prozess über die Change-Registry. Bei wiederholtem session_start (/new,
-  /reload) dispost `clearTelegramWidget` den alten Listener und löscht das
-  Widget über den neuen ctx (kein Leak/stale Widget).
+  Zusatz-Chats nutzbar (unverändert).
+- Kein Widget-Listener mehr: der Poller ist ein eigener Prozess und kann den
+  pi-Prozess nicht direkt informieren — der Confirm-Pfad läuft ohne Listener
+  über den Pairing-Flow selbst. Das alte truncated Widget wird bei jedem Start
+  über `clearTelegramWidget` gecleart (kein Leak/stale Widget).
 
 ## Ownership / Dateien
 
@@ -113,9 +120,10 @@ das elternlose `TELEGRAM_ROUTE_TO`-Ziel (Default orchestrator) ein pi-Widget
 - `src/telegram/lock.ts` — Lock-Primitiv (O_EXCL, Ownership-Refresh).
 - `src/telegram/poller.ts` — Poll-Core (`pollTelegramUpdates`, offset-Semantik, Ingress-POST), bewusst klein.
 - `src/telegram/runtime.ts` — `ensurePoller`, Lock-Ownership/Handoff, Standalone-start (`node src/telegram/runtime.ts`).
-- `src/telegram/autopair.ts` — Workspace-Auto-Pairing (Token-Reuse/Pending/Expiry, Workspace-Lock, Widget-State).
+- `src/telegram/autopair.ts` — Workspace-Auto-Pairing (Token-Reuse/Pending/Expiry, Workspace-Lock, Widget-State für Chat-Message-Build).
+- `src/telegram/chat.ts` — Auto-Pairing als aufklappbare Chat-Nachricht (Renderer-Daten, Dedup via sessionManager-Einträge, triggerTurn:false).
 - `src/telegram/ingress.ts` — Ingress-Handler-Factory (DI: conns/resolveTarget/…).
-- `src/telegram/integration.ts` — `startTelegramPoller` + `runTelegramSessionSteps` (Server→Poller→Auto + Widget).
+- `src/telegram/integration.ts` — `startTelegramPoller` + `runTelegramSessionSteps` (Server→Poller→Auto-Pairing; State zurückgegeben, kein Widget/Listener).
 - `src/server.ts` — nur Route + Wiring der Ingress-Factory.
 - `src/tools/telegram.ts` — Tools (Gate: Token allein; send/invite mit Konfigurationsfehler beim Call).
 - Tests: `test/test-telegram.mjs` (core), `test/test-telegram-tools.mjs` (tools), `test/test-telegram-autopair.mjs` (auto-pairing).

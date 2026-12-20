@@ -17,7 +17,7 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | `handoffs.ts` | Handoff notes per task in `<cwd>/.mux/handoffs/<task>.md` (pure fs/path functions) |
 | `tools/web.ts` | Web tools: `web_fetch` (Jina Reader, no key) + `web_search` (Brave, only with `BRAVE_API_KEY`) |
 | `tools/telegram.ts` | Telegram tools: `telegram_send`, `telegram_invite_link`, `telegram_pairing_start`, `telegram_pairing_confirm` (registrieren ab `TELEGRAM_BOT_TOKEN`; First-Chat-Fix: send/invite melden Konfigurationsfehler beim Call, ohne Ziel-Chat konfiguriert) |
-| `telegram/*.ts` | Telegram-Ingress: `shared` (Pure-Helpers: Redaction, Allowlist, Replies, Pairing, Workspace-Status, Change-Registry), `api` (tgApi/getMe geteilt), `lock` (atomare Ownership-Locks), `poller` (getUpdates-Core), `runtime` (ensurePoller + Standalone-Loop), `autopair` (Workspace-Auto-Pairing + Widget-State), `ingress` (Server-Handler für `POST /ingress/telegram`), `integration` (Session-Schritte: Server→Poller→Auto-Pairing + pi-Widget) |
+| `telegram/*.ts` | Telegram-Ingress: `shared` (Pure-Helpers: Redaction, Allowlist, Replies, Pairing, Workspace-Status, Change-Registry), `api` (tgApi/getMe geteilt), `lock` (atomare Ownership-Locks), `poller` (getUpdates-Core), `runtime` (ensurePoller + Standalone-Loop), `autopair` (Workspace-Auto-Pairing + State), `chat` (Auto-Pairing als aufklappbare Chat-Nachricht), `ingress` (Server-Handler für `POST /ingress/telegram`), `integration` (Session-Schritte: Server→Poller→Auto-Pairing, State zurückgegeben) |
 | `secrets.ts` | Loads `~/.pi/agent/mux.env` (KEY=VALUE) into `process.env`; the real environment always wins |
 | `test/test-message.mjs` | Standalone smoke test (repo-root `test/`): `node test/test-message.mjs` (Node ≥ 23.6); own test server; port via `MUX_TEST_PORT` |
 | `test/test-context-usage.mjs`, `test/test-telegram-integration.mjs` | Standalone-Tests für die Kontextauslastung und die Poller-Integration (injizierter Starter, keine Locks/Children) |
@@ -60,10 +60,14 @@ Internal design — for contributors / anyone debugging. End-user guide: the
    sonst komplett still; Fehler werden als Warning gemeldet (Token redigiert)
    und lassen den Session-Start nie kippen. Das Workspace-Auto-Pairing
    (`telegram/autopair.ts`) zeigt auf dem elternlosen `TELEGRAM_ROUTE_TO`-Ziel
-   (Default orchestrator, Opt-out `TELEGRAM_AUTO_PAIR=0`) ein pi-Widget
-   (`ctx.ui.setWidget`, keine Modellnachricht) mit Pairing-Link/QR/Ablauf;
-   gültige Tokens werden wiederverwendet, pending-Proosals nicht überschrieben,
-   bei Bestätigung cleared das Widget (`.mux/telegram-workspace.json`).
+   (Default orchestrator, Opt-out `TELEGRAM_AUTO_PAIR=0`) eine aufklappbare
+   **Chat-Nachricht** (`telegram/chat.ts`, eigener Renderer, kein Widget —
+   pi-1.10 schneidet Widget-Arrays bei 10 Zeilen ab) mit Pairing-Link/QR/Ablauf;
+   collapsed kurz, expanded voller QR ohne Limit; Modell-Content tokenfrei
+   (`triggerTurn:false`); Dedup pro pi-Session über sessionManager-Einträge;
+   bei Bestätigung wird der Workspace-Status additiv geschrieben
+   (`.mux/telegram-workspace.json`). Das alte truncated Widget wird bei jedem
+   Start gecleart (`clearTelegramWidget`), es gibt keinen Widget-Listener mehr.
    Zustellungen laufen durch `POST /ingress/telegram` und die üblichen
    space+family-Filter (siehe [docs/telegram-setup.md](telegram-setup.md)).
 

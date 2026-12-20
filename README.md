@@ -112,7 +112,7 @@ not exist):
 | `web_search` | Web search (Brave) | [docs/web-search-setup.md](docs/web-search-setup.md) |
 | `telegram_send` | Send a message to the configured Telegram chat | [docs/telegram-setup.md](docs/telegram-setup.md) |
 | `telegram_invite_link` | Create an invite link for an existing allowlisted chat (bot must be admin) | [docs/telegram-setup.md](docs/telegram-setup.md) |
-| `telegram_pairing_start` | Short-lived pairing token + deep link (QR via optional local `qrencode`); workspace auto-pairing widget uses the same flow | [docs/telegram-setup.md](docs/telegram-setup.md) |
+| `telegram_pairing_start` | Short-lived pairing token + deep link (QR via optional local `qrencode`); workspace auto-pairing shows it as an expandable chat message | [docs/telegram-setup.md](docs/telegram-setup.md) |
 | `telegram_pairing_confirm` | Allowlist a chat proposed via pairing (confirmation is mandatory) | [docs/telegram-setup.md](docs/telegram-setup.md) |
 
 > **Note on `web_fetch`:** it does not call the target site directly — it routes
@@ -151,13 +151,18 @@ filters apply: `TELEGRAM_ROUTE_TO` must name an agent **without** a `parent`
 (the default `orchestrator` qualifies; a child agent would be rejected).
 
 **Workspace auto-pairing** (default on, opt-out `TELEGRAM_AUTO_PAIR=0`): after
-the poller starts, the routed parent-less agent shows a pairing widget (pi UI,
-not a model message) with the pairing deep link + QR + expiry — the token is
-reused while valid, never replaced while a proposal is pending, and the widget
-clears once the chat is confirmed (`.mux/telegram-workspace.json`). The manual
-`telegram_pairing_start` remains for additional chats. Pairing tools register
-with the bot token alone — `telegram_send`/`telegram_invite_link` report a
-configuration error at call time when no target chat is configured.
+the poller starts, the routed parent-less agent shows a pairing **chat message**
+(a normal, expandable pi chat message — not a widget, so the QR is not cut at the
+10-line widget limit): collapsed a short hint, expanded the full deep link + QR +
+expiry. The model content is a short token-free hint and the message starts no
+turn (`triggerTurn:false`); the token is reused while valid, never replaced while
+a proposal is pending, and per-session dedup means `/reload` shows no duplicates
+while `/new` may re-show a still-valid token. Once the chat is confirmed the
+workspace status `.mux/telegram-workspace.json` is written additively. The old
+truncated widget is cleared on every start (no widget listener anymore). The
+manual `telegram_pairing_start` remains for additional chats. Pairing tools
+register with the bot token alone — `telegram_send`/`telegram_invite_link`
+report a configuration error at call time when no target chat is configured.
 
 > **After updating pi-mux:** restart the already running mux server (it is
 > shared per workspace) so the new ingress route is active — otherwise the

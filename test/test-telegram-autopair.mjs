@@ -9,6 +9,7 @@ import {
   readWorkspacePairing, allowedChats, isChatAllowed, onPairingChanged,
 } from "../src/telegram/shared.ts";
 import { ensureWorkspacePairing, pairingWidgetState, pairingWidgetLines } from "../src/telegram/autopair.ts";
+import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingAlreadyShown, pairingChatRenderData } from "../src/telegram/chat.ts";
 import { runTelegramSessionSteps, clearTelegramWidget } from "../src/telegram/integration.ts";
 import { setQrRun } from "../src/telegram/qr.ts";
 import { computeSpaceId } from "../src/message/session.ts";
@@ -107,14 +108,13 @@ const botUser = async () => "mybot";
     ensureServerImpl: async () => { extra.calls?.push("server"); return true; },
     pollerImpl: () => { extra.calls?.push("poller"); return { ok: true }; },
     widgetStateImpl: async () => { extra.calls?.push("widget"); return { kind: "hidden" }; },
-    setPairingWidget: () => extra.calls?.push("widget-set"),
     ...extra,
   });
 
-  // Reihenfolge Server → Poller → Auto/Widget.
+  // Reihenfolge Server → Poller → Auto-Pairing (State zurückgegeben, kein Widget).
   const a = mk();
   const resA = await runTelegramSessionSteps(a.cwd, baseOpts(a.cwd, { calls: a.calls }));
-  check("ORDER: Server → Poller → Widget-Reihenfolge", JSON.stringify(a.calls.slice(0, 3)) === '["server","poller","widget"]' && resA.autoPair?.ran === true);
+  check("ORDER: Server → Poller → Auto-Pairing-Reihenfolge", JSON.stringify(a.calls.slice(0, 3)) === '["server","poller","widget"]' && resA.autoPair?.ran === true && resA.autoPair?.state?.kind === "hidden" && !resA.dispose);
 
   // Server-Fehler → kein Poller, kein Auto.
   const b = mk();
@@ -141,85 +141,90 @@ const botUser = async () => "mybot";
   const resF = await runTelegramSessionSteps(f.cwd, baseOpts(f.cwd, { calls: f.calls, hasParent: true }));
   check("COND: parent-deklariert → skipped", resF.autoPair?.skipped === "parent-deklariert");
 
-  // Bereits bestätigter Workspace-Chat → Widget clear (undefined).
+  // Bereits bestätigter Workspace-Chat → State confirmed, KEINE Chat-Nachricht.
   const g = mkCwd();
   const pg = createPairing(g); consumePairing(g, pg.token); markPairingProposed(g, "-555");
   confirmPairing(g, "-555", computeSpaceId(g));
-  let gWidget = "unset";
-  await runTelegramSessionSteps(g, {
+  const resG = await runTelegramSessionSteps(g, {
     agentName: "orchestrator", token: "T",
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
-    setPairingWidget: (lines) => { gWidget = lines; },
   });
-  check("COND: confirmed → Widget clear (undefined)", gWidget === undefined);
+  check("COND: confirmed → State confirmed + keine Chat-Nachricht",
+    resG.autoPair?.state?.kind === "confirmed" && buildPairingChatMessage(resG.autoPair.state) === null);
 }
 
-// ─── E. Widget: pending/link/confirmed-Zustände, Clear bei Bestätigung ────────
+// ─── E. Auto-Pairing als Chat-Nachricht (Inhalt/Details/Dedup/Renderer-Daten) ───
 {
   const cwd = mkCwd();
   setQrRun(fakeQr);
-  // pending-Zustand: Proposal vorhanden, noch nicht bestätigt.
+  // pending → KEINE Nachricht (kein doppeltes QR bei Proposal/Confirm-Fluss).
   const p = createPairing(cwd);
   consumePairing(cwd, p.token);
   markPairingProposed(cwd, "-999");
-  let widget = "unset";
-  let disposed = null;
-  const res = await runTelegramSessionSteps(cwd, {
-    agentName: "orchestrator", token: "T",
-    ensureServerImpl: async () => true,
-    pollerImpl: () => ({ ok: true }),
-    setPairingWidget: (lines) => { widget = lines; },
-  });
-  disposed = res.dispose;
-  check("WIDGET: pending-Zustand zeigt Warten + confirm-Hinweis",
-    Array.isArray(widget) && widget.some((l) => /Warte auf Bestätigung/.test(l)) && widget.some((l) => l.includes("-999")));
-  // Bestätigung im selben Prozess → Listener rendert neu → confirmed → clear.
-  confirmPairing(cwd, "-999", computeSpaceId(cwd));
-  await sleep(50); // async Listener
-  check("WIDGET: bei Bestätigung clear (confirmed → undefined)", widget === undefined);
-  disposed?.();
+  check("CHAT: pending → keine Nachricht", buildPairingChatMessage({ kind: "pending", chatId: "-999" }) === null);
+  check("CHAT: confirmed/hidden → keine Nachricht",
+    buildPairingChatMessage({ kind: "confirmed" }) === null && buildPairingChatMessage({ kind: "hidden" }) === null);
 
-  // link-Zustand mit QR-Zeilen.
+  // link-Zustand mit echtem QR: Nachricht + Render-Daten.
+  setQrRun(); // echter qrencode
   const cwd2 = mkCwd();
-  let w2 = "unset";
-  await runTelegramSessionSteps(cwd2, {
+  const res2 = await runTelegramSessionSteps(cwd2, {
     agentName: "orchestrator", token: "T",
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
-    setPairingWidget: (lines) => { w2 = lines; },
     getUsername: botUser,
   });
-  check("WIDGET: link-Zustand enthält Link + QR + Ablauf",
-    Array.isArray(w2) && w2.some((l) => /https:\/\/t\.me\/mybot\?start=/.test(l)) && w2.some((l) => l.includes("█▀█ qr")) && w2.some((l) => /gültig bis/.test(l)));
+  const msg = buildPairingChatMessage(res2.autoPair.state);
+  check("CHAT: link → Nachricht mit customType + display", msg?.customType === PAIRING_CHAT_TYPE && msg?.display === true);
+  check("CHAT: Modell-Content ohne Token/QR", !/[0-9a-f]{16}/.test(msg?.content ?? "") && !/█/.test(msg?.content ?? "") && /pairing ready/.test(msg?.content ?? ""));
+  check("CHAT: details tragen Link/Token/QR (UI-only)", /\?start=[0-9a-f]{16}$/.test(msg?.details?.link ?? "") && !!msg?.details?.token && !!msg?.details?.qr);
+  const qrLines = (msg?.details?.qr ?? "").split("\n").filter(Boolean);
+  check("CHAT: QR hat >10 Zeilen (Widget-Limit entfällt im Chat)", qrLines.length > 10, `lines=${qrLines.length}`);
+  const collapsed = pairingChatRenderData(msg, false);
+  check("CHAT: collapsed kurz (kein QR/Link in Lines)", collapsed.lines.length === 0 && collapsed.headline.length < 60);
+  const expanded = pairingChatRenderData(msg, true);
+  check("CHAT: expanded enthält alle QR-Zeilen + Link", expanded.lines.length >= qrLines.length + 2 && expanded.lines.some((l) => /Link: https:\/\/t\.me\/mybot/.test(l)));
 
-  // QR-Fehler → Fallback-Notice im Widget.
+  // Dedup pro pi-Session (sessionManager-Einträge): gleicher Token → keine Duplikate.
+  check("CHAT: dedup gleicher Token", pairingAlreadyShown([{ customType: PAIRING_CHAT_TYPE, details: { token: msg?.details?.token } }], msg?.details?.token) === true);
+  check("CHAT: neue Session (leere Entries) → erneut anzeigen", pairingAlreadyShown([], msg?.details?.token) === false);
+  check("CHAT: fremder customType zählt nicht", pairingAlreadyShown([{ customType: "anderer" }], msg?.details?.token) === false);
+
+  // QR-Fehler → qrError in details + Fallback im expanded-Render.
   setQrRun(async () => ({ ok: false, error: "ENOENT" }));
   const cwd3 = mkCwd();
-  let w3 = "unset";
-  await runTelegramSessionSteps(cwd3, {
+  const res3 = await runTelegramSessionSteps(cwd3, {
     agentName: "orchestrator", token: "T",
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
-    setPairingWidget: (lines) => { w3 = lines; },
     getUsername: botUser,
   });
-  check("WIDGET: QR-Fehler → Fallback-Notice, Textlink bleibt",
-    Array.isArray(w3) && w3.some((l) => /QR nicht verfügbar/.test(l)) && w3.some((l) => /https:\/\/t\.me\/mybot/.test(l)));
+  const msg3 = buildPairingChatMessage(res3.autoPair.state);
+  check("CHAT: QR-Fehler → qrError in details, Textlink bleibt",
+    /ENOENT/.test(msg3?.details?.qrError ?? "") && /https:\/\/t\.me\/mybot/.test(msg3?.details?.link ?? "")
+    && pairingChatRenderData(msg3, true).lines.some((l) => /QR nicht verfügbar \(ENOENT\)/.test(l)));
 
-  // getMe-Fehler → token-only-Zustand (manueller Link), kein ungültiger QR/Link.
+  // getMe-Fehler → token-only; Render nennt manuellen Link, kein mybot-Link.
   const cwd4 = mkCwd();
-  let w4 = "unset";
-  await runTelegramSessionSteps(cwd4, {
+  const res4 = await runTelegramSessionSteps(cwd4, {
     agentName: "orchestrator", token: "T",
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
-    setPairingWidget: (lines) => { w4 = lines; },
     getUsername: async () => null,
   });
-  check("WIDGET: getMe-Fehler → token-only mit manuellem Link-Hinweis",
-    Array.isArray(w4) && w4.some((l) => /Token:/.test(l)) && w4.some((l) => /manuell bauen/.test(l)) && !w4.some((l) => /t\.me\/mybot/.test(l)));
+  const msg4 = buildPairingChatMessage(res4.autoPair.state);
+  check("CHAT: getMe-Fehler → token-only-Nachricht mit manuellem Link-Hinweis",
+    msg4?.details?.isTokenOnly === true && pairingChatRenderData(msg4, true).lines.some((l) => /manuell bauen/.test(l))
+    && !pairingChatRenderData(msg4, true).lines.some((l) => /t\.me\/mybot/.test(l)));
   setQrRun();
+
+  // Kein Listener-Leak: Schritte registrieren keinen Pairing-Listener (kein dispose),
+  // Confirm danach wirkt ohne Nebeneffekte.
+  check("CHAT: keine steps-Listener (kein dispose)", !res2.dispose && !res3.dispose && !res4.dispose);
+  const cwd5 = mkCwd();
+  const p5 = createPairing(cwd5); consumePairing(cwd5, p5.token); markPairingProposed(cwd5, "-777");
+  check("CHAT: Confirm ohne Listener wirkt", confirmPairing(cwd5, "-777", computeSpaceId(cwd5)).ok === true);
 }
 
 // ─── F. Widget-State-Helfer direkt (pairingWidgetLines) ───────────────────────
@@ -244,31 +249,35 @@ const botUser = async () => "mybot";
   check("MANUAL: Workspace-Status zeigt letzten Confirm (B)", readWorkspacePairing(cwd, computeSpaceId(cwd))?.chatId === "-222");
 }
 
-// ─── H. Lifecycle: Cleanup bei wiederholtem Start (kein Listener-Leak/stale Widget) ───
+// ─── H. Lifecycle: Dedup gleiche/neue Session + alter Widget-Cleanup ───────────
 {
-  // Erster Start → Widget gesetzt (link-Zustand).
   const cwd = mkCwd();
-  let w = "unset";
+  // Erster Start → Auto-Pairing-State link → Chat-Nachricht baubar.
   const res1 = await runTelegramSessionSteps(cwd, {
     agentName: "orchestrator", token: "T",
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
-    setPairingWidget: (l) => { w = l; },
     getUsername: botUser,
   });
-  check("LIFE: erster Start → Widget gesetzt", Array.isArray(w));
-  // Cleanup vor zweitem Start: dispose + clear über den (neuen) Setter.
-  clearTelegramWidget(res1.dispose ?? null, (l) => { w = l; });
-  check("LIFE: Cleanup → Widget cleared", w === undefined);
-  // Zweiter Start mit Opt-out → kein neuer Listener, Zustand bleibt cleared.
+  const msg1 = buildPairingChatMessage(res1.autoPair.state);
+  check("LIFE: erster Start → Chat-Nachricht (link)", msg1?.customType === PAIRING_CHAT_TYPE);
+  // /reload gleiche Session: Eintrag mit demselben Token → keine Duplikate.
+  check("LIFE: dedup gleiche Session → keine zweite Nachricht",
+    pairingAlreadyShown([{ customType: PAIRING_CHAT_TYPE, details: { token: msg1?.details?.token } }], msg1?.details?.token) === true);
+  // /new neue Session: leerer Entries-Stack → gültiger Token erneut anzeigen.
+  check("LIFE: neue Session → Token erneut anzeigbar", pairingAlreadyShown([], msg1?.details?.token) === false);
+  // Alten truncated Widget bei jedem Start clearen (Setter erhält undefined).
+  let w = "unset";
+  clearTelegramWidget(null, (l) => { w = l; });
+  check("LIFE: altes Widget wird gecleart", w === undefined);
+  // Zweiter Start mit Opt-out → kein State, keine Nachricht.
   const res2 = await runTelegramSessionSteps(cwd, {
     agentName: "orchestrator", token: "T", autoPair: "0",
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
-    setPairingWidget: (l) => { w = l; },
   });
-  check("LIFE: zweiter Start opt-out → Widget bleibt cleared, kein Listener",
-    res2.autoPair?.skipped === "opt-out" && w === undefined && !res2.dispose);
+  check("LIFE: zweiter Start opt-out → kein State/keine Nachricht",
+    res2.autoPair?.skipped === "opt-out" && !res2.autoPair?.state);
   // Helper wirft auch bei defektem Dispose/Setter nicht.
   clearTelegramWidget(() => { throw new Error("x"); }, () => { throw new Error("y"); });
   check("LIFE: clearTelegramWidget wirft nie", true);

@@ -1167,6 +1167,8 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   statusUpsert(dir, "beta", { uuid: "ub", pid: 12, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { ...freshUsage, at: new Date(now.getTime() - 20 * 60 * 1000).toISOString() } }); // >15 min ⇒ stale
   statusUpsert(dir, "gamma", { uuid: "ug", pid: 13, space: "sp-x", startedAt: "t0", state: "idle", since: "t0" }); // altes Format: kein usage-Feld
   statusUpsert(dir, "delta", { uuid: "ud", pid: 14, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { tokens: null, contextWindow: 524288, percent: null, at: now.toISOString() } }); // leer ⇒ weg
+  statusUpsert(dir, "epsilon", { uuid: "ue", pid: 16, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { tokens: 1200, contextWindow: 524288, percent: 0.2, at: new Date(now.getTime() - 60 * 60 * 1000).toISOString() } }); // sehr alt ⇒ stale
+  statusUpsert(dir, "zeta", { uuid: "uz", pid: 17, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { tokens: 10, contextWindow: 0, percent: null, at: now.toISOString() } }); // invalid ⇒ weg
 
   const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }), Boolean: (o) => ({ type: "boolean", ...o }), Optional: (t, o) => ({ ...t, optional: true }), Array: (t, o) => ({ type: "array", ...o }) };
   const tools = {};
@@ -1181,6 +1183,8 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
     { uuid: "ub", name: "beta", pid: 12, space: "sp-x" },
     { uuid: "ug", name: "gamma", pid: 13, space: "sp-x" },
     { uuid: "ud", name: "delta", pid: 14, space: "sp-x" },
+    { uuid: "ue", name: "epsilon", pid: 16, space: "sp-x" },
+    { uuid: "uz", name: "zeta", pid: 17, space: "sp-x" },
     { uuid: "uo", name: "outsider", pid: 15, space: "sp-other" }, // fremder Space → gefiltert
   ] }) });
   let res;
@@ -1189,9 +1193,13 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   const lineOf = (name) => out.split("\n").find((l) => l.startsWith(`- ${name} `)) ?? "";
   check("USAGE: frischer Peer → [ctx 8.5% · 44.5k/524k tokens]", lineOf("alpha").includes("[ctx 8.5% · 44.5k/524k tokens]"));
   check("USAGE: busy/since bleibt beim frischen Peer erhalten", /\[busy since /.test(lineOf("alpha")));
-  check("USAGE: stale (>15 min) → ohne Fehler weggelassen", lineOf("beta").includes("beta") && !lineOf("beta").includes("[ctx"));
+  check("USAGE: stale (>15 min) → letzter bekannter Wert MIT · stale", lineOf("beta").includes("[ctx 8.5% · 44.5k/524k tokens · stale]"));
   check("USAGE: fehlendes usage-Feld (alter Peer) → Zeile ohne [ctx]", lineOf("gamma").includes("gamma") && !lineOf("gamma").includes("[ctx"));
   check("USAGE: leere Werte (tokens/percent null) → weggelassen", lineOf("delta").includes("delta") && !lineOf("delta").includes("[ctx"));
+  check("USAGE: invalid (contextWindow 0) → weggelassen, kein NaN", lineOf("zeta").includes("zeta") && !lineOf("zeta").includes("[ctx") && !/NaN/.test(out));
+  check("USAGE: sehr alter Wert → · stale mit letztem bekannten Wert",
+    lineOf("epsilon").includes("[ctx 0.2% · 1.2k/524k tokens · stale]"));
+  check("USAGE: kein NaN/undefined in der Ausgabe", !/NaN|undefined/.test(out));
   check("USAGE: fremder Space nicht gelistet", !out.includes("outsider"));
   check("USAGE: Tool-Beschreibung erwähnt ctx-Anzeige", /\[ctx /.test(String(tools.list_agents.description)));
 }
