@@ -11,15 +11,17 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | `message.ts` | Kompatibilitäts-Barrel: re-exportiert die öffentliche Client-API unverändert (Phase-1-Modularisierung) |
 | `message/*.ts` | Client-Implementation: `config` (Port/Node-Bin), `session` (Registry/Identität), `rooms`, `server-boot` (ensureServer), `client` (HTTP), `receive` (SSE/Ingest), `format`, `context` (B3-Inlining), `tools` (Tool/Command-Registration) — typebox-free → standalone testbar |
 | `server.ts` | Communication server (Node built-ins only; `node server.ts` runs directly) |
-| `agent-def.ts` | Minimal YAML parser for agent definitions (no dependencies, standalone testable) |
+| `agent-def.ts` | Minimal YAML parser for agent definitions (no dependencies, standalone testable; quoted scalars top-level + list items roundtrip) and `resolveAgentDefPath` (`<cwd>/agents` → `.mux/agents` → global) |
 | `status.ts` | Status presence in `<cwd>/.mux/status.json` (idle/busy + short task line) |
 | `context-usage.ts` | Kontextauslastung-Helper (reine Funktionen): `readContextUsage(ctx)` liest pi's `ctx.getContextUsage()` (Validierung, keine Eigen-Schätzung), `isStaleUsage` (>15 min), `formatContextUsage(meta, stale?)` → `[ctx …]`-Anzeige für list_agents — ältere Werte bleiben als letzter bekannter Wert mit `· stale` (`CONTEXT_USAGE_STALE_MARKER`) sichtbar; wirft nie |
 | `handoffs.ts` | Handoff notes per task in `<cwd>/.mux/handoffs/<task>.md` (pure fs/path functions) |
+| `message/define-agent.ts` | `define_agent`: deterministischster Schreiber für `<cwd>/agents/<name>.yaml` (feste Feldreihenfolge, atomar, idempotent) + Shell-quotierter Startbefehl; startet NIE einen Agenten (Spec `docs/spec-define-agent.md`) |
 | `tools/web.ts` | Web tools: `web_fetch` (Jina Reader, no key) + `web_search` (Brave, only with `BRAVE_API_KEY`) |
 | `tools/telegram.ts` | Telegram tools: `telegram_send`, `telegram_invite_link`, `telegram_pairing_start`, `telegram_pairing_confirm` (registrieren ab `TELEGRAM_BOT_TOKEN`; First-Chat-Fix: send/invite melden Konfigurationsfehler beim Call, ohne Ziel-Chat konfiguriert) |
 | `telegram/*.ts` | Telegram-Ingress: `shared` (Pure-Helpers: Redaction, Allowlist, Replies, Pairing, Workspace-Status, Change-Registry), `api` (tgApi/getMe geteilt), `lock` (atomare Ownership-Locks), `poller` (getUpdates-Core), `runtime` (ensurePoller + Standalone-Loop), `autopair` (Workspace-Auto-Pairing + State), `chat` (Auto-Pairing als aufklappbare Chat-Nachricht), `ingress` (Server-Handler für `POST /ingress/telegram`), `integration` (Session-Schritte: Server→Poller→Auto-Pairing, State zurückgegeben) |
 | `secrets.ts` | Loads `~/.pi/agent/mux.env` (KEY=VALUE) into `process.env`; the real environment always wins |
 | `test/test-message.mjs` | Standalone smoke test (repo-root `test/`): `node test/test-message.mjs` (Node ≥ 23.6); own test server; port via `MUX_TEST_PORT` |
+| `test/test-define-agent.mjs` | Standalone-Tests für `define_agent`: Byte-Determinismus, Idempotenz, Listenreihenfolge, Namens-/Thinking-Validierung, Quote-Roundtrip, Prompt-Block, Suchpräzedenz, Startbefehl, Orchestrator-Freigabe |
 | `test/test-context-usage.mjs`, `test/test-telegram-integration.mjs` | Standalone-Tests für die Kontextauslastung und die Poller-Integration (injizierter Starter, keine Locks/Children) |
 
 ## Flow
@@ -49,12 +51,28 @@ Internal design — for contributors / anyone debugging. End-user guide: the
    it is NOT a resume mechanism.
 6. **Agent definitions** (`MUX_AGENT=<file>.yaml`): configure tools, prompt,
    model, and thinking level declaratively. Resolution: absolute path → otherwise
-   search paths for relative names: `.mux/agents/<name>` (project-local, `.yaml`
-   suffix optional) → global: `$MUX_AGENT_DIR/<name>` (if set) or else
-   `<repo>/agents/<name>`. The project always wins. Fields: `Name:`, `parent:`,
+   search paths for relative names: `<cwd>/agents/<name>` (project defs — what
+   `define_agent` writes) → `.mux/agents/<name>` (project-local/runtime) →
+   global: `$MUX_AGENT_DIR/<name>` (if set) or else `<repo>/agents/<name>`.
+   The closest level wins. Fields: `Name:`, `parent:`,
    `tools:`, `rooms:`, `skills:`, `prompts:`, `mcp:`, `prompt: |`, `model:`,
-   `thinking:`. Unknown fields are ignored.
-7. **Telegram-Ingress (opt-in)**: nach bestätigtem Serveraufruf startet
+   `thinking:`. Unknown fields are ignored; quoted scalars (top level and list
+   items) are unquoted again, so the writer roundtrips exactly.
+7. **Agent creation** (`define_agent`, `message/define-agent.ts`):
+   `"create an agent for X"` → the orchestrator calls the tool with the YAML
+   fields → the tool writes `<cwd>/agents/<name>.yaml` **deterministically**
+   (fixed field order `Name,parent,model,thinking,tools,rooms,skills,prompts,mcp,prompt`,
+   list order preserved, LF, 2-space indent, no timestamps, atomic temp+rename,
+   idempotent — same input ⇒ same bytes) → and returns relative path, name and
+   the shell-quoted start command `cd <cwd> && MUX_AGENT=<name>.yaml pi`.
+   The tool **never starts an agent**; the agent prints the command and says the
+   user has to run it himself (never "already running"). Validation is narrow:
+   only the name (no `/`, no `..`, `[A-Za-z0-9._-]`, max 64) and `thinking`
+   (`THINKING_LEVELS`); other references are deliberately not environment-checked.
+   Registration is unconditional — activated only where `tools:` lists it
+   (`agents/orchestrator.yaml`); worker defs are unchanged. Details:
+   [docs/spec-define-agent.md](spec-define-agent.md).
+8. **Telegram-Ingress (opt-in)**: nach bestätigtem Serveraufruf startet
    `runTelegramSessionSteps()` (`telegram/integration.ts`) in der Reihenfolge
    Server → Poller → Auto-Pairing. Der Poller läuft nur mit `TELEGRAM_POLL=1`,
    sonst komplett still; Fehler werden als Warning gemeldet (Token redigiert)

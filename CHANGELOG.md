@@ -15,8 +15,15 @@ Older history (swarm-v1 era, German) lived in the removed archive.
 - `message` tool + `/mux` command; incoming messages injected immediately
   (mid-run steering via pi's native queue, `triggerTurn: true`).
 - Declarative agent definitions (`MUX_AGENT=<def>.yaml`): `Name`, `parent`,
-  `tools`, `prompt`, `model`, `thinking`. Search path: `.mux/agents/` →
-  `$MUX_AGENT_DIR` / repo `agents/` (single consolidated home).
+  `tools`, `prompt`, `model`, `thinking`. Search path: `<cwd>/agents/` →
+  `.mux/agents/` → `$MUX_AGENT_DIR` / repo `agents/` (single consolidated home).
+- **`define_agent` tool** (`src/message/define-agent.ts`, spec
+  [docs/spec-define-agent.md](docs/spec-define-agent.md)): writes
+  `<cwd>/agents/<name>.yaml` deterministically (fixed field order, atomic,
+  idempotent — same input ⇒ same bytes) and returns the shell-quoted start
+  command `cd <cwd> && MUX_AGENT=<name>.yaml pi`. It never starts an agent —
+  the user runs the command himself. Activated only via
+  `agents/orchestrator.yaml`.
 - Standard agent defs in `agents/`: orchestrator, agent1..4, translator,
   web_research.
 

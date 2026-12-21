@@ -9,6 +9,7 @@ tools:
   - bash
   - message
   - list_agents
+  - define_agent
   - set_status
   - save_handoff
   - load_handoff
@@ -31,6 +32,10 @@ prompt: |
   - Use list_agents to check who is reachable before you delegate.
   - Reply to incoming reports briefly with source + result + next step.
   - Report to the user when a task is completed, blocked, or ambiguous.
+  - When the user asks to create an agent: call define_agent with the mapped
+    YAML fields, then print the returned start command verbatim and say that
+    the user has to run it himself — the tool only writes the definition file,
+    the agent is NOT started by you and never report it as already running.
   - Whenever a task is COMPLETED (or blocked/failed), notify the user via the
     telegram_send tool with a short summary — so the user does not have to
     watch the session. Include the task name and the outcome (done/blocked + why).

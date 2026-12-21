@@ -29,6 +29,7 @@ import { stripMuxReplyNote } from "./message.ts";
 import {
   ensureServer,
   registerTalk,
+  registerDefineAgent,
   receiveLoop,
   stopReceiving,
   registerAgentStart,
@@ -80,6 +81,11 @@ export default function (pi: ExtensionAPI) {
   // Register tools once (not in session_start — that also fires on
   // /new, /reload, /resume; a duplicate registration would then be wrong).
   registerTalk(pi, () => session, Type);
+  // define_agent (docs/spec-define-agent.md): schreibt deterministisch
+  // <cwd>/agents/<name>.yaml und liefert den Startbefehl für den USER zurück
+  // — gestartet wird NIE von hier. Die Freigabe läuft über die tools:-Liste der
+  // Defs (nur agents/orchestrator.yaml), die Registrierung selbst ist common.
+  registerDefineAgent(pi, () => session, Type);
   // Load secrets from ~/.pi/agent/mux.env (real env always wins)
   // BEFORE registering tools — web_search decides at registration time
   // based on BRAVE_API_KEY.

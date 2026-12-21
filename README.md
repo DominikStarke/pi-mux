@@ -67,7 +67,18 @@ prompt: |
 Start — or resume — with:
 
 ```bash
-MUX_AGENT=worker.yaml pi    # same command starts a fresh agent or re-establishes an existing one; def lookup: .mux/agents/ → $MUX_AGENT_DIR / repo agents/
+MUX_AGENT=worker.yaml pi    # same command starts a fresh agent or re-establishes an existing one;
+                            # def lookup: <cwd>/agents/ → .mux/agents/ → $MUX_AGENT_DIR / repo agents/
+```
+
+**6. (Optional) Ask for a new agent** — the orchestrator has the `define_agent`
+ tool: it writes the definition and hands you the start command.
+
+```
+you:           create an agent for task x
+orchestrator:  (calls define_agent → writes agents/worker.yaml)
+               prints: cd ~/projects/myproject && MUX_AGENT=worker.yaml pi
+you:           runs that command yourself — until then no agent process exists
 ```
 
 ## Features
@@ -81,6 +92,10 @@ MUX_AGENT=worker.yaml pi    # same command starts a fresh agent or re-establishe
   (prompt templates) for that agent.
 - **MCP servers** — declare `mcp: [name]`; configs live in `.mux/mcp.yaml`
   (per machine, gitignored). Registered for that agent's session only.
+- **Agent creation** — the orchestrator can create agents on request: the
+  `define_agent` tool writes `<cwd>/agents/<name>.yaml` deterministically and
+  returns the start command; **the user runs it** (the agent is not started by
+  the tool). Convention: [docs/spec-define-agent.md](docs/spec-define-agent.md).
 - **Handoffs** — `save_handoff` / `load_handoff` / `list_handoffs` persist a
   task's state as Markdown so a successor can pick it up. Convention:
   [docs/spec-handoffs.md](docs/spec-handoffs.md).
@@ -99,8 +114,12 @@ MUX_AGENT=worker.yaml pi    # same command starts a fresh agent or re-establishe
 | `save_handoff` | Write a handoff note (summary, next steps, context references) |
 | `load_handoff` | Read the handoff note for a task |
 | `list_handoffs` | List existing handoff notes (task, from, timestamp) |
+| `define_agent` | Write `<cwd>/agents/<name>.yaml` deterministically (fixed field order, atomic, idempotent) and return `cd <cwd> && MUX_AGENT=<name>.yaml pi` — **the agent is not started**, the user runs that command himself |
 
 ### Optional
+
+`define_agent` is only listed in `agents/orchestrator.yaml` — so only the
+orchestrator sees it; worker defs are unchanged.
 
 These register only when listed in an agent def's `tools:` **and** their
 credential is present in `~/.pi/agent/mux.env` (otherwise the tool simply does

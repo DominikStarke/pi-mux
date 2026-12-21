@@ -35,3 +35,8 @@ export { MUX_REPLY_NOTE, muxMessageContent, stripMuxReplyNote } from "./message/
 export { expandContextRefs } from "./message/context.ts";
 
 export { registerTalk } from "./message/tools.ts";
+export {
+  registerDefineAgent, defineAgent, normalizeAgentDefInput, renderAgentDefYaml,
+  quoteYamlScalar, shellQuote, agentStartCommand, agentDefTarget, isValidAgentName, normalizePrompt,
+  AGENT_DEF_FIELD_ORDER,
+} from "./message/define-agent.ts";

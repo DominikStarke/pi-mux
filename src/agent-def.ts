@@ -22,7 +22,9 @@
  *   prompt: |                        # optional; full system prompt
  *     # Role: ...
  *
- * Unknown fields are ignored (forward compatible).
+ * Unknown fields are ignored (forward compatible). Quoted scalars (`'…'` and
+ * `"…"`) are unquoted again — top level and list items — so the deterministic
+ * writer (src/message/define-agent.ts) roundtrips exactly.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -48,8 +50,57 @@ export type AgentDef = {
   prompt?: string;
 };
 
-/** Minimal parser: top-level scalars, lists under `tools:`, block scalar under
- *  `prompt: |`. Comments (#) and blank lines are skipped. */
+/**
+ * Undo the quoting of ONE scalar (top level and list items — the writer
+ * src/message/define-agent.ts quotes exactly these forms):
+ *   'text'   → single quotes, `''` is an escaped apostrophe
+ *   "text"   → double quotes with `\\ " \n \t \r \xHH` escapes (an unknown
+ *              escape keeps the character; a leading backslash is dropped)
+ * Anything else is returned as-is. A trailing `# comment` after a closing
+ * quote is ignored.
+ */
+function unquoteScalar(raw: string): string {
+  const s = String(raw ?? "");
+  if (s.startsWith("'")) {
+    let out = "";
+    let i = 1;
+    while (i < s.length) {
+      if (s[i] === "'") {
+        if (s[i + 1] === "'") { out += "'"; i += 2; continue; }
+        return out; // closing quote — the rest (comment) is ignored
+      }
+      out += s[i]; i++;
+    }
+    return out; // unterminated → best effort
+  }
+  if (s.startsWith('"')) {
+    let out = "";
+    let i = 1;
+    while (i < s.length) {
+      const c = s[i];
+      if (c === "\\") {
+        const n = s[i + 1];
+        if (n === "n") { out += "\n"; i += 2; continue; }
+        if (n === "t") { out += "\t"; i += 2; continue; }
+        if (n === "r") { out += "\r"; i += 2; continue; }
+        if (n === "\\") { out += "\\"; i += 2; continue; }
+        if (n === '"') { out += '"'; i += 2; continue; }
+        if (n === "x" && /^[0-9a-fA-F]{2}$/.test(s.slice(i + 2, i + 4))) {
+          out += String.fromCharCode(parseInt(s.slice(i + 2, i + 4), 16)); i += 4; continue;
+        }
+        out += n ?? ""; i += 2; continue; // unknown escape → the character
+      }
+      if (c === '"') return out; // closing quote — the rest (comment) is ignored
+      out += c; i++;
+    }
+    return out; // unterminated → best effort
+  }
+  return s;
+}
+
+/** Minimal parser: top-level scalars (quoted scalars are unquoted), lists under
+ *  `tools:` (list items may be quoted), block scalar under `prompt: |`.
+ *  Comments (#) and blank lines are skipped. */
 export function parseAgentDef(text: string): AgentDef {
   const def: AgentDef = {};
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -72,7 +123,7 @@ export function parseAgentDef(text: string): AgentDef {
       while (i < lines.length) {
         const item = lines[i].match(/^\s+-\s+(.*)$/);
         if (!item) break;
-        const v = item[1].trim();
+        const v = unquoteScalar(item[1].trim());
         if (v && !v.startsWith("#")) items.push(v);
         i++;
       }
@@ -101,7 +152,8 @@ export function parseAgentDef(text: string): AgentDef {
     }
 
     if (keyNorm === "name" || keyNorm === "parent" || keyNorm === "model" || keyNorm === "thinking") {
-      (def as any)[keyNorm] = rest || undefined;
+      const v = unquoteScalar(rest);
+      (def as any)[keyNorm] = v || undefined;
     }
     // Unknown fields: ignored (forward compatible).
     i++;
@@ -112,11 +164,13 @@ export function parseAgentDef(text: string): AgentDef {
 /**
  * Resolve the MUX_AGENT value: absolute path (explicit, no search) or — for
  * relative names — search paths in this order:
- *   1. project-local:  <cwd>/.mux/agents/<name>[.yaml]
- *   2. global:         $MUX_AGENT_DIR/<name>[.yaml]   (if the env is set),
+ *   1. project defs:   <cwd>/agents/<name>[.yaml]        (what define_agent writes)
+ *   2. project-local:  <cwd>/.mux/agents/<name>[.yaml]   (runtime/local defs)
+ *   3. global:         $MUX_AGENT_DIR/<name>[.yaml]      (if the env is set),
  *                      otherwise <repo>/agents/<name>[.yaml]
- * The project always wins; the global levels are cross-project. All agent defs
- * live in <repo>/agents (single consolidated home). null if no file exists.
+ * The closest level wins (1 before 2 before 3) — so a definition written by
+ * define_agent is never shadowed by a same-named runtime def. All standard
+ * defs live in <repo>/agents (single consolidated home). null if no file exists.
  */
 export function resolveAgentDefPath(raw: string, cwd: string): string | null {
   if (!raw) return null;
@@ -124,7 +178,7 @@ export function resolveAgentDefPath(raw: string, cwd: string): string | null {
     try { if (fs.statSync(raw).isFile()) return raw; } catch { /* null */ }
     return null;
   }
-  const searchDirs = [path.join(cwd, ".mux", "agents")];
+  const searchDirs = [path.join(cwd, "agents"), path.join(cwd, ".mux", "agents")];
   const globalDir = process.env.MUX_AGENT_DIR?.trim();
   searchDirs.push(globalDir || REPO_AGENTS_DIR);
   for (const dir of searchDirs) {
