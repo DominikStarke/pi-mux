@@ -16,7 +16,7 @@ import {
 import { generatePairingQr } from "../telegram/qr.ts";
 import { tgApi } from "../telegram/api.ts";
 import { workspaceSpace } from "../telegram/autopair.ts";
-import { readGroupBinding, legacyStatus, confirmGroupBinding } from "../telegram/group.ts";
+import { readGroupBinding, confirmGroupBinding } from "../telegram/group.ts";
 import { resolveChat } from "../telegram/registry.ts";
 import { computeSpaceId } from "../message/session.ts";
 
@@ -117,9 +117,8 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
         if (explicit && explicit !== group.chatId) {
           return { content: [{ type: "text", text: `Telegram send failed: this workspace is bound to group ${group.chatId} — after a group confirmation only that group is used.` }], details: {} };
         }
-        if (replyTo) {
-          return { content: [{ type: "text", text: "Telegram send failed: reply_to_message_id requires an explicit allowlisted chat_id (message ids are only unique per chat)." }], details: {} };
-        }
+        // Die Gruppen-Bindung macht das Chat-Ziel eindeutig — reply_to ist hier
+        // daher erlaubt (die Chat-Scope-Prüfung unten löst im Gruppenchat auf).
         chat = group.chatId;
       } else if (explicit) {
         const denial = claimDenial(cwd(), explicit);

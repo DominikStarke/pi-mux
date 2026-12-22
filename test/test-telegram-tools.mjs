@@ -254,6 +254,16 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const inv = await pi.tools.telegram_invite_link.execute("g7", {});
   check("GROUP: invite-link Default = Gruppe", /t\.me/.test(inv.content[0].text) && inviteCalls.some((c) => c.includes("createChatInviteLink")) && inviteCalls.some((c) => c.includes("-700")), JSON.stringify(inviteCalls));
 
+  // Review-Fund: reply_to_message_id ist mit Gruppen-Bindung erlaubt (eindeutiges Ziel).
+  sends.length = 0;
+  const sharedR = await import("../src/telegram/shared.ts");
+  sharedR.recordReply(cwd, "-700", 4242);
+  globalThis.fetch = sendFetch();
+  const rep = await pi.tools.telegram_send.execute("g8", { text: "antwort", reply_to_message_id: "4242" });
+  check("GROUP: reply_to mit Bindung → Send an die Gruppe", rep.details?.ok === true && sends[0]?.chat_id === "-700" && sends[0]?.reply_to_message_id === 4242, JSON.stringify(sends));
+  const repBad = await pi.tools.telegram_send.execute("g9", { text: "x", reply_to_message_id: "999999" });
+  check("GROUP: reply_to unbekannt → Fehler (chat-scope)", repBad.details?.ok !== true && /unknown reply_to_message_id/.test(repBad.content[0].text));
+
   globalThis.fetch = realFetch;
   process.chdir(prevCwd);
   if (saved.tok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = saved.tok;

@@ -242,7 +242,7 @@ async function routerLoop(): Promise<void> {
       continue;
     }
     if (decision.offset === OFFSET_SKIP_BACKLOG) {
-      writeRouterState({ pid: process.pid, mode: "router", mode2: "skip-backlog", lastPollAt: new Date().toISOString() }, lockDir ?? globalLockDir());
+      writeRouterState({ pid: process.pid, mode: "router", phase: "skip-backlog", lastPollAt: new Date().toISOString() }, lockDir ?? globalLockDir());
     }
     const r = await pollRoutedUpdates({ token, dir: lockDir ?? globalLockDir(), offset: decision.offset });
     writeRouterState({ pid: process.pid, mode: "router", lastPollAt: new Date().toISOString(), lastOffset: r.nextOffset, ...(r.error ? { lastError: r.error } : {}) }, lockDir ?? globalLockDir());
