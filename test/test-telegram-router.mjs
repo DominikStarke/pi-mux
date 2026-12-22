@@ -274,5 +274,43 @@ const msg = (uid, chatId, text, extra = {}) => ({
     !Object.keys(JSON.parse(fs.readFileSync(path.join(ws, ".mux", "telegram-replies.json"), "utf8")).entries).some((k) => k.startsWith(`${OLD}:`)));
 }
 
+// ─── 13. Router-Defense-in-Depth: Tombstones aller registrierten Workspaces,
+//          OHNE sync (Registry-Rebuild) und VOR der /start-Disambiguierung. ─────
+{
+  const OLD = "424242"; const NEW = "-5001"; const WS2CHAT = "-7777";
+  const dir = mk(); const ws1 = mk("rtr-d1"); const ws2 = mk("rtr-d2");
+  const sp1 = computeSpaceId(ws1); const sp2 = computeSpaceId(ws2);
+  const tomb = (cwd, ids) => { fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true }); fs.writeFileSync(path.join(cwd, ".mux", "telegram-disabled-chats.json"), JSON.stringify({ chats: ids.map((c) => ({ chatId: c, reason: "user-reset" })) })); };
+  tomb(ws1, [OLD]); tomb(ws2, [WS2CHAT]);
+  // Registry "neu aufgebaut": Workspaces registriert, aber OHNE Claims (keine sync).
+  registerWorkspace(ws1, { space: sp1, routeTo: "orchestrator", tokenHash: "h" }, dir);
+  registerWorkspace(ws2, { space: sp2, routeTo: "boss", tokenHash: "h" }, dir);
+  claimChat(ws1, { space: sp1, chatId: NEW, kind: "private", source: "workspace-file" }, dir);
+  claimChat(ws2, { space: sp2, chatId: WS2CHAT, kind: "private", source: "workspace-file" }, dir);
+  // Der GEFÄHRliche Fall: der Rebuild hat den alten Chat wieder ALS AKTIVEN Claim
+  // (ohne disabled) — die Datei muss ihn trotzdem stoppen.
+  claimChat(ws1, { space: sp1, chatId: OLD, kind: "private", source: "workspace-file" }, dir);
+  check("TOMB-ROUTER2: Registry hat aktive Claims fuer beide gesperrten Chats",
+    resolveChat(OLD, dir).ok === true && resolveChat(WS2CHAT, dir).ok === true);
+
+  // /start-Token von ws1: ohne den Check VOR der Disambiguierung wuerde eine
+  // Proposal ausgeliefert — der Test beweist damit die Reihenfolge.
+  const st = createGroupStart(ws1);
+  registerStartToken(st.token, ws1, sp1, 60_000, dir);
+
+  const startMsg = { update_id: 73, message: { chat: { id: Number(OLD) }, message_id: 73, text: "/start@muxbot " + st.token } };
+  const m = mockFetch([msg(70, OLD, "alter Chat"), msg(71, NEW, "neuer Chat"), msg(72, WS2CHAT, "Chat von Workspace 2"), startMsg]);
+  const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
+  const got = m.ingresses.map((i) => i.telegram.chat_id);
+  check("TOMB-ROUTER2: nur der neue Chat bekommt Ingress (Rebuild OHNE sync)",
+    m.ingresses.length === 1 && got[0] === NEW && r.delivered === 1, JSON.stringify(got));
+  check("TOMB-ROUTER2: gesperrte Chats + /start darauf ⇒ skip ohne Ingress",
+    r.skipped === 3 && readCentralOffset(dir) === 74, "skipped=" + r.skipped);
+  check("TOMB-ROUTER2: kein Proposal-Ingress fuer den /start-Token des gesperrten Chats",
+    !m.ingresses.some((i) => String(i.text).includes("group] Chat")));
+  check("TOMB-ROUTER2: mehrere Workspaces mit eigenen Listen — beide Chats gesperrt",
+    !got.includes(WS2CHAT) && !got.includes(OLD));
+}
+
 console.log(failures === 0 ? "\nALL ROUTER TESTS PASSED" : `\n${failures} ROUTER TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -12,6 +12,10 @@
  *    Pairing-Proposal, beides nein ⇒ Drop;
  *  - `my_chat_member` / `chat_join_request` sind NOCH kein Routing ⇒ nur
  *    Health-Signal bzw. bewusst übersprungen;
+ *  - ein Chat, der in einem registrierten Workspace per Tombstone
+ *    (`.mux/telegram-disabled-chats.json`) deaktiviert ist, wird ZUERST geskippt
+ *    (vor `/start`-Disambiguierung und normalem Routing) — ein Registry-Rebuild
+ *    stellt ihn nicht wieder zu;
  *  - Offset ist zentral (`~/.mux/telegram/offset.json`) und wird nur nach
  *    erfolgreichem Ingress persistiert (Redelivery mit derselben id, Dedup beim
  *    Client bleibt).
@@ -22,9 +26,9 @@ import { pidAlive } from "./lock.ts";
 import { redactSecret, recordReply, consumePairing, markPairingProposed, inboundFrameText } from "./shared.ts";
 import {
   readRegistry, resolveChat, noteChatHealth, readChatHealth, lookupStartToken, lookupPairToken, removeStartToken,
-  removePairToken, readCentralOffset, writeCentralOffset, readRouterState, defaultRegistryDir, OFFSET_SKIP_BACKLOG,
+  removePairToken, readCentralOffset, writeCentralOffset, readRouterState, defaultRegistryDir, listWorkspaces, OFFSET_SKIP_BACKLOG,
 } from "./registry.ts";
-import { consumeGroupStart, markGroupProposed, readGroupBinding } from "./group.ts";
+import { consumeGroupStart, markGroupProposed, readGroupBinding, disabledChatReason } from "./group.ts";
 
 export type RouterResult = {
   ok: boolean;
@@ -61,6 +65,21 @@ function routeToFor(dir: string, space: string): string {
 }
 function cwdFor(dir: string, space: string): string {
   return readRegistry(dir).workspaces?.[space]?.cwd || "";
+}
+
+/**
+ * Defense-in-Depth: ist der Chat in einem der registrierten Workspaces per
+ * Tombstone (`.mux/telegram-disabled-chats.json`) gesperrt? Der Router prüft das
+ * ZUERST (vor `/start`-Disambiguierung und normalem Routing), damit ein
+ * Registry-Rebuild den alten Chat nicht wieder zustellt — erst wenn das
+ * Workspace-Sync läuft. Registry-Tombstones bleiben zusätzlich wirksam.
+ */
+function tombstoneHit(dir: string, chatId: string): string | null {
+  for (const w of listWorkspaces(dir)) {
+    const reason = disabledChatReason(String(w.cwd ?? ""), chatId);
+    if (reason) return reason;
+  }
+  return null;
 }
 
 /** Ein Durchlauf: holt Updates, routet sie, persistiert den zentralen Offset. */
@@ -144,6 +163,11 @@ export async function pollRoutedUpdates(opts: {
     const chatId = m?.chat?.id != null ? String(m.chat.id) : null;
     if (!kind || !chatId || !m) { res.skipped++; advance(); continue; }
     const text = String(m.text ?? m.caption ?? "");
+
+    // ── Offboarding-Sperre: disabled-Tombstone ⇒ skip, KEIN Ingress, kein Mapping ─
+    // Gilt für jede Art (normale Nachricht, edited, channel_post) UND für
+    // `/start <token>` (der Check liegt bewusst VOR der Disambiguierung).
+    if (tombstoneHit(dir, chatId)) { res.skipped++; advance(); continue; }
 
     // ── /start <token>: Disambiguierung über den globalen Hash-Index ─────────
     const sm = /^\/start(?:@\w+)?\s+(\S+)/.exec(text);

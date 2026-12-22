@@ -156,6 +156,13 @@ erlauben. Deshalb liegt die Sperre zusätzlich als Workspace-Tombstone vor:
   (`TELEGRAM_CHAT_ID`) und die explizite `chat_id` gleichermaßen. Der Router
   denyed disabled-Claims über `resolveChat` weiterhin vor jeder Zustellung
   (kein Ingress, kein Reply-Mapping).
+- **Defense-in-Depth im Router:** `pollRoutedUpdates` prüft nach Bestimmung der
+  `chat_id` und **vor** der `/start`-Disambiguierung bzw. dem normalen Routing die
+  Disabled-Liste ALLER registrierten Workspaces (`listWorkspaces` +
+  `disabledChatReason`); ein Treffer ⇒ skip + Offset weiter, kein Ingress, kein
+  Reply-Mapping (gilt auch für `/start` und edited Messages). Damit stellt ein
+  Registry-Rebuild den alten Chat auch dann nicht zu, bis das nächste
+  `syncWorkspaceClaims` läuft. Registry-Tombstones bleiben zusätzlich wirksam.
 - **Freigabe ist eine explizite Admin-Handlung:** den Eintrag aus
   `.mux/telegram-disabled-chats.json` entfernen und die Registry beim nächsten
   Session-Start neu spiegeln lassen. Bewusst ohne Tool — eine Freigabe soll

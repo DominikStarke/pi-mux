@@ -15,6 +15,10 @@ Older history (swarm-v1 era, German) lived in the removed archive.
   mirrors every tombstone as a disabled claim on every session start, outbound
   checks the tombstone before any owner/allowlist check, and invalid entries are
   ignored safely (no throw, never lifts a lock).
+- Router defense-in-depth: `pollRoutedUpdates` checks the disabled lists of all
+  registered workspaces right after the chat id is known and BEFORE `/start`
+  disambiguation / normal routing, so a registry rebuild cannot re-deliver an
+  old chat until the next claim sync.
 
 ### Added — Telegram workspace groups (shared router)
 - **One shared router per bot token** (`src/telegram/router.ts`): a global
