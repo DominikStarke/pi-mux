@@ -99,15 +99,16 @@ const ctxWith = (u) => ({ getContextUsage: () => u });
   check("STALE: eigene Schwelle respektiert", isStaleUsage(fresh, NOW, 30_000) === true);
   check("STALE: fehlendes/invalid at → stale",
     isStaleUsage({}, NOW) === true && isStaleUsage({ at: "kein-timestamp" }, NOW) === true && isStaleUsage(undefined, NOW) === true);
-  check("STALE: now als ms-Zahl funktioniert", isStaleUsage({ at: "2026-12-20T11:44:00.000Z" }, NOW.getTime()) === true);
+  check("STALE: now as ms-Zahl funktioniert", isStaleUsage({ at: "2026-12-20T11:44:00.000Z" }, NOW.getTime()) === true);
 }
 
 // ─── 5. status.json: Roundtrip + backwards compatibility ──────────────────────
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-usage-"));
-  // Alter Eintrag WITHOUT usage stays valid and lesbar.
+  // An old entry WITHOUT usage stays valid and readable.
   statusUpsert(dir, "legacy", { uuid: "u1", pid: 1, space: "sp-x", startedAt: "t0", state: "idle", since: "t0" });
-  check("STATUS: Eintrag without usage stays valid", statusRead(dir).legacy?.state === "idle" && statusRead(dir).legacy?.usage === undefined);
+  check("STATUS: an entry without usage stays valid", statusRead(dir).legacy?.state === "idle" && statusRead(dir).legacy?.usage === undefined);
+
 
   const usage = readContextUsage(ctxWith({ tokens: 44564, contextWindow: 524288, percent: 8.5 }), NOW);
   statusUpsert(dir, "agent2", { uuid: "u2", pid: 2, space: "sp-x", startedAt: "t0", state: "busy", since: "t0", usage });
@@ -125,7 +126,7 @@ const ctxWith = (u) => ({ getContextUsage: () => u });
   const nullMeta = statusRead(dir).agent2?.usage;
   check("STATUS: usage with null-values persistiert", nullMeta?.tokens === null && nullMeta?.percent === null);
   check("STATUS: unknown usage → empty Anzeige (no field)", formatContextUsage(nullMeta) === "");
-  // Ende-zu-Ende: gelesener Eintrag with values formatiert wie im User-example.
+// End-to-end: a read entry with values is formatted like in the user example.
   check("STATUS: Format from status.json = User-example",
     formatContextUsage({ tokens: 44564, contextWindow: 524288, percent: 8.5 }) === "8.5% · 44.5k/524k tokens");
 }

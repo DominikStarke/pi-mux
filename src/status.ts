@@ -1,6 +1,6 @@
 /**
  * Status presence (spec phase B / docs/spec-phase-b.md):
- * <cwd>/.mux/status.json — pro Agent EIN Eintrag, Writer pro Eintrag
+ * <cwd>/.mux/status.json — ONE entry per agent, one writer per entry
  * (read-merge-write + atomic rename). Last-write-wins windows are tolerated for
  * best-effort presence (no correctness claim). Never throws.
  */
@@ -62,7 +62,7 @@ export function statusUpsert(cwd: string, name: string, patch: Partial<AgentStat
   write(cwd, doc);
 }
 
-/** Eintrag entfernen (session_shutdown). */
+/** Remove an entry (session_shutdown). */
 export function statusRemove(cwd: string, name: string): void {
   const doc = read(cwd);
   if (!(name in doc.agents)) return;

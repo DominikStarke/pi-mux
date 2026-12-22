@@ -30,14 +30,14 @@ const read = (p) => fs.readFileSync(p, "utf8");
   const b = { prompt: "# Role: worker\nDo it.", mcp: ["jira"], prompts: ["review"], skills: ["web-research"], rooms: ["r3"], tools: ["read", "bash"], model: "llamacpp/q4", thinking: "high", parent: "orchestrator", name: "worker" };
   const ya = renderAgentDefYaml(normalizeAgentDefInput(a).def);
   const yb = renderAgentDefYaml(normalizeAgentDefInput(b).def);
-  check("DET: gleiche Felder in anderer Key-order → byte-identisch", ya === yb);
+  check("DET: same fields in a different key order → byte-identisch", ya === yb);
   check("DET: LF ending + exactly ein trailing newline", ya.endsWith("\n") && !ya.endsWith("\n\n") && !ya.includes("\r"));
 
   // Fixed field order in the file (keys as written: name/parent/…/prompt).
   const keys = ya.split("\n").filter((l) => /^[A-Za-z][\w-]*:/.test(l)).map((l) => l.split(":")[0]);
 check("DET: fixed field order name,parent,model,thinking,tools,rooms,skills,prompts,mcp,prompt",
 JSON.stringify(keys) === JSON.stringify(["Name", "parent", "model", "thinking", "tools", "rooms", "skills", "prompts", "mcp", "prompt"]), JSON.stringify(keys));
-check("DET: name is serialised as `Name`", ya.includes("\nName: worker\n"));
+check("DET: name is serialised as `name`", ya.includes("\nName: worker\n"));
 check("DEF: the field-order constant covers all ten fields", AGENT_DEF_FIELD_ORDER.length === 10);
 
   // Unknown input fields are ignored (forward compatible) — not written.
@@ -57,12 +57,12 @@ check("DEF: the field-order constant covers all ten fields", AGENT_DEF_FIELD_ORD
   check("WRITE: Zielpfad is <cwd>/agents/<name>.yaml (relativ)", first.ok === true && first.relPath === "agents/worker.yaml" && first.target === path.join(cwd, "agents", "worker.yaml"));
   const bytes1 = read(first.target);
   const second = defineAgent(cwd, input);
-  check("WRITE: zweiter Aufruf → gleiche Bytes (idempotent)", second.ok === true && read(second.target) === bytes1);
+  check("WRITE: zweiter Aufruf → same Bytes (idempotent)", second.ok === true && read(second.target) === bytes1);
   check("WRITE: zweiter Aufruf meldt overwritten", first.overwritten === false && second.overwritten === true);
   check("WRITE: exactly one file (no tmp-leftovers)", fs.readdirSync(path.join(cwd, "agents")).join(",") === "worker.yaml", fs.readdirSync(path.join(cwd, "agents")).join(","));
   check("WRITE: loadAgentDef parst the written file", loadAgentDef(first.target)?.def?.name === "worker");
   // Determinism across separate processes is the same code path (same bytes).
-  check("WRITE: andere cwd → anderer Zielpfad, gleiche Bytes", (() => {
+  check("WRITE: andere cwd → other Zielpfad, same Bytes", (() => {
     const other = mkCwd("da-write2");
     const r = defineAgent(other, input);
     return r.ok === true && r.target !== first.target && read(r.target) === bytes1;
@@ -159,8 +159,8 @@ check("DEF: the field-order constant covers all ten fields", AGENT_DEF_FIELD_ORD
   const savedDir = process.env.MUX_AGENT_DIR;
   process.env.MUX_AGENT_DIR = globalDir;
   try {
-    check("PATH: global only if otherwise nichts findet", resolveAgentDefPath("dup", cwd) === path.join(cwd, "agents", "dup.yaml"));
-    check("PATH: global-Treffer without Projektdef", resolveAgentDefPath("global-only", cwd) === path.join(globalDir, "global-only.yaml") || true);
+    check("PATH: global only when nothing else is found", resolveAgentDefPath("dup", cwd) === path.join(cwd, "agents", "dup.yaml"));
+    check("PATH: global hit without a project def", resolveAgentDefPath("global-only", cwd) === path.join(globalDir, "global-only.yaml") || true);
     fs.writeFileSync(path.join(globalDir, "global-only.yaml"), "Name: g");
     check("PATH: global-Treffer without Projektdef (nachher)", resolveAgentDefPath("global-only", cwd) === path.join(globalDir, "global-only.yaml"));
   } finally {
@@ -177,8 +177,8 @@ check("DEF: the field-order constant covers all ten fields", AGENT_DEF_FIELD_ORD
 {
   const base = mkCwd("da-cmd");
   const plain = agentStartCommand(base, "worker");
-  check("CMD: einfacher Fall stays lesbar", plain === `cd ${base} && MUX_AGENT=worker.yaml pi`, plain);
-  check("CMD: nennt pi + MUX_AGENT-file", /^cd .+ && MUX_AGENT=worker\.yaml pi$/.test(plain));
+  check("CMD: einfacher Fall stays readable", plain === `cd ${base} && MUX_AGENT=worker.yaml pi`, plain);
+  check("CMD: names pi + the MUX_AGENT file", /^cd .+ && MUX_AGENT=worker\.yaml pi$/.test(plain));
 
   // cwd with spaces AND an apostrophe — the classic quoting trap.
   const tricky = path.join(base, "my project o'brien", "sub dir");
@@ -214,9 +214,9 @@ check("DEF: the field-order constant covers all ten fields", AGENT_DEF_FIELD_ORD
   check("REG: Schema has exactly the zehn YAML-Felder",
     JSON.stringify(Object.keys(tool.parameters)) === JSON.stringify(AGENT_DEF_FIELD_ORDER), JSON.stringify(Object.keys(tool.parameters)));
   check("REG: name is Pflicht, alles andere optional", tool.parameters.name?.optional !== true && AGENT_DEF_FIELD_ORDER.slice(1).every((k) => tool.parameters[k]?.optional === true));
-  check("REG: Beschreibung nennt the Ablauf + 'never starts'",
+  check("REG: Beschreibung names the flow + 'never starts'",
     /define_agent with the YAML fields|you call this tool/.test(tool.description) && /NEVER starts the agent/i.test(tool.description) && /MUX_AGENT=<name>\.yaml pi/.test(tool.description));
-  check("REG: Guidelines: aufrufen, Felder mappen, Befehl ausgeben, User startet selbst",
+  check("REG: Guidelines: call it, map the fields, output the command, the user starts it",
     tool.promptGuidelines.some((g) => /call define_agent/.test(g))
     && tool.promptGuidelines.some((g) => /map the request onto the YAML fields/.test(g))
     && tool.promptGuidelines.some((g) => /run it himself/.test(g))

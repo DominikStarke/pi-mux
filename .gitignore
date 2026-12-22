@@ -4,7 +4,7 @@ docker/workspace/*
 # pi-mux runtime state (registry, server log) — do not version
 .mux/
 
-# Agent-Arbeits-Worktrees (regel: alle agents arbeiten in .tree/worktree_xxx)
+# Agent worktrees (rule: all agents work in .tree/worktree_xxx)
 .tree/
 
 

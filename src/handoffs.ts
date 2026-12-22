@@ -7,7 +7,7 @@
 // ## Context.
 //
 // PURE fs/path functions (no pi, no fetch/network):
-//   - werfen nie (fehlender Ordner, kaputte Dateien ⇒ null/[])
+//   - never throws (a missing folder, broken files ⇒ null/[])
 //   - the task name is validated (no slashes/.. — no path escape)
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -88,7 +88,7 @@ export function saveHandoff(cwd: string, task: string, from: string, summary: st
  * Load the content of a handoff (null when unknown/unreadable — never throws).
  * Dual-read: the legacy header "## Offene-Punkte" is normalised internally to
  * the new key
- * "## Open-Points" normalisiert (Altdateien bleiben lesbar).
+ * "## Open-Points" normalised (legacy files stay readable).
  */
 export function loadHandoff(cwd: string, task: string): string | null {
   const p = handoffPath(cwd, task);

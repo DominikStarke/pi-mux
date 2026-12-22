@@ -6,7 +6,7 @@
  * Sending happens through client expansion: #room targets are expanded
  * LOCALLY into a targets[] array; the server fans out per target through
  * resolveTarget
- * (Space/Familie greifen) — Server bleibt zustandslos.
+ * (space/family apply) — the server stays stateless.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";

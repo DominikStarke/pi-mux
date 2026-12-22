@@ -126,7 +126,7 @@ const msg = (uid, chatId, text, extra = {}) => ({
   const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
   check("BOOKKEEP: consume-error → ok:false, no Offset-Advance, Token stays indexiert",
     r.ok === false && /bookkeeping/.test(r.error ?? "") && (await import("../src/telegram/registry.ts")).readCentralOffset(dir) === null);
-  // Wiederherstellen: derselbe Durchlauf can erneut arbeiten (identische id).
+  // Wiederherstellen: the same pass can again work (identical id).
   fs.mkdirSync(path.join(b, ".mux"), { recursive: true });
   fs.writeFileSync(grp.groupStartFile(b), JSON.stringify({ token: g.token, expiresAt: Date.now() + 60_000, consumed: false }));
   const m2 = mockFetch([msg(19, "-555", `/start ${g.token}`)]);
@@ -167,7 +167,7 @@ const msg = (uid, chatId, text, extra = {}) => ({
   ]);
   const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: f, serverUrl: "http://x", offset: 0 });
   check("HEALTH: my_chat_member creates keinen Frame", r.delivered === 0 && ingresses.length === 0);
-  check("HEALTH: Admin-Status notiert, Verlassen als unhealthy", (() => { noteChatHealth("-100", { memberOk: false }); return true; })());
+  check("HEALTH: Admin-Status notiert, Verlassen as unhealthy", (() => { noteChatHealth("-100", { memberOk: false }); return true; })());
   const r2 = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: mockFetch([]).f, serverUrl: "http://x", offset: 40 });
   check("HEALTH: Offset still weitergezogen", r.ok === true && readCentralOffset(dir) === 53);
   void r2;
@@ -181,7 +181,7 @@ const msg = (uid, chatId, text, extra = {}) => ({
   check("RETRY: ingress-error → ok:false, Offset stays", r.ok === false && /ingress/.test(r.error ?? "") && readCentralOffset(dir) === null);
   const ok = mockFetch([msg(60, "-100", "first Nachricht")]);
   const r2 = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: ok.f, serverUrl: "http://x", offset: 0 });
-  check("RETRY: gleicher Durchlauf liefert erneut (identische id)", r2.delivered === 1 && ok.ingresses[0].id === "tg-60");
+  check("RETRY: the same pass liefert again (identical id)", r2.delivered === 1 && ok.ingresses[0].id === "tg-60");
   writeCentralOffset(61, dir);
   const stale = mockFetch([msg(60, "-100", "old Nachricht")], { ignoreOffset: true });
   const r3 = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: stale.f, serverUrl: "http://x" });
@@ -205,9 +205,9 @@ const msg = (uid, chatId, text, extra = {}) => ({
 {
   const cwd = mk("rtr-h"); const dir = mk("rtr-h-d");
   const space = computeSpaceId(cwd);
-  check("HEALTH-CHECK: no Bindung → no-group", checkGroupHealth(cwd, { dir }).status === "no-group");
+  check("HEALTH-CHECK: no binding → no-group", checkGroupHealth(cwd, { dir }).status === "no-group");
   fs.writeFileSync(path.join(dir, "router-state.json"), JSON.stringify({ pid: process.pid, lastPollAt: new Date().toISOString() }));
-  check("HEALTH-CHECK: Bindung without Registry-Claim → binding-invalid", (() => {
+  check("HEALTH-CHECK: binding without Registry-Claim → binding-invalid", (() => {
     fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
   fs.writeFileSync(path.join(cwd, ".mux", "telegram-group.json"), JSON.stringify({ space, chatId: "-1", kind: "group", confirmedAt: "t" }));
     return checkGroupHealth(cwd, { dir }).status === "binding-invalid";
@@ -223,11 +223,11 @@ const msg = (uid, chatId, text, extra = {}) => ({
   check("HEALTH-CHECK: Bot not more Admin → bot-not-member", checkGroupHealth(cwd, { dir }).status === "bot-not-member");
   noteChatHealth("-1", { memberOk: true }, dir);
   check("HEALTH-CHECK: Admin back → healthy", checkGroupHealth(cwd, { dir }).status === "confirmed-healthy");
-  // Legacy-Bindung alone gilt NEVER als gesund (no Fallback).
+  // Legacy-binding alone counts NEVER as gesund (no Fallback).
   const cwd2 = mk("rtr-h2");
   createPairing(cwd2);
   const ps = readPairingState(cwd2); consumePairing(cwd2, ps.token);
-  check("HEALTH-CHECK: only Legacy-Bindung → no-group", checkGroupHealth(cwd2, { dir }).status === "no-group" && readWorkspacePairing(cwd2, computeSpaceId(cwd2)) === null);
+  check("HEALTH-CHECK: only Legacy-binding → no-group", checkGroupHealth(cwd2, { dir }).status === "no-group" && readWorkspacePairing(cwd2, computeSpaceId(cwd2)) === null);
 }
 
 // ─── 8. Review C11: Health respektiert lastError/blocked and echte Pids ───────

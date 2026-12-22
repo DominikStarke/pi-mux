@@ -100,7 +100,7 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
               // Context usage: fresh values directly, older ones (>15 min) as
 // the LAST KNOWN value marked with `· stale` (idle agents should
               // they keep their display). Missing/invalid (no window, all null)
-              // ⇒ Feld weg — nie ein Fehler.
+// ⇒ the field is dropped — never an error.
               const usageMeta = st?.usage;
               const usage = usageMeta ? formatContextUsage(usageMeta, isStaleUsage(usageMeta)) : "";
               const usagePart = usage ? ` [ctx ${usage}]` : "";

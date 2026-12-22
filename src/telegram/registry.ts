@@ -304,7 +304,7 @@ export function readStartTokenEntry(token: string, dir = defaultRegistryDir()): 
   const e = readRegistry(dir).startTokens?.[tokenIndexHash(String(token ?? ""))];
   return e ? { ...e } : null;
 }
-/** Token-Index-Eintrag gezielt setzen/entfernen (Rollback-Baustein):
+/** Set/remove a token index entry on purpose (rollback building block):
  *  `null` ⇒ entfernen, Objekt ⇒ wiederherstellen. */
 export function restoreStartToken(token: string, entry: TokenEntry | null, dir = defaultRegistryDir()): boolean {
   const hash = tokenIndexHash(String(token ?? ""));

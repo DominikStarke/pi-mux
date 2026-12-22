@@ -216,9 +216,9 @@ export async function checkGroupMembership(token: string, chatId: string): Promi
   try {
     const me = await tgApi(token, "getMe");
     const botId = me?.ok ? me?.result?.id : null;
-    if (!botId) return { ok: false, member: false, error: String(me?.error ?? "getMe fehlgeschlagen") };
+    if (!botId) return { ok: false, member: false, error: String(me?.error ?? "getMe failed") };
     const r = await tgApi(token, "getChatMember", { chat_id: chatId, user_id: botId });
-    if (!r?.ok) return { ok: false, member: false, error: String(r?.error ?? "getChatMember fehlgeschlagen") };
+    if (!r?.ok) return { ok: false, member: false, error: String(r?.error ?? "getChatMember failed") };
     const status = String(r?.result?.status ?? "");
     if (!status) return { ok: false, member: false, error: "getChatMember lieferte keinen Status" };
     return { ok: true, member: status !== "left" && status !== "kicked" };

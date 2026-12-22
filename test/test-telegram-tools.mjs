@@ -79,7 +79,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   calls = 0;
   r = await pi.tools.telegram_send.execute("t5", { text: "hi", chat_id: "-100", reply_to_message_id: "10" });
   check("TOOLS: reply_to with Mapping → Send (JSON number)", r.details?.ok === true && typeof JSON.parse(lastBody).reply_to_message_id === "number" && JSON.parse(lastBody).reply_to_message_id === 10 && calls === 1);
-  // reply_to als Not-Integer → error before the Send.
+  // reply_to as Not-Integer → error before the Send.
   calls = 0;
   r = await pi.tools.telegram_send.execute("t5b", { text: "hi", chat_id: "-100", reply_to_message_id: "abc" });
   check("TOOLS: reply_to Not-Integer → error without Send", /safe integer/.test(r.content[0].text) && calls === 0);
@@ -116,7 +116,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   // Wiederholter Confirm → Ablehnung (exactly einmal).
   r = await pi.tools.telegram_pairing_confirm.execute("t11", { chat_id: "-555" });
   check("TOOLS: pairing_confirm doppelt → ablehnen", /already confirmed/.test(r.content[0].text));
-  // Fremder Chat (no pending-Eintrag) → Ablehnung.
+  // Fremder Chat (no pending-entry) → Ablehnung.
   r = await pi.tools.telegram_pairing_confirm.execute("t12", { chat_id: "-666" });
   check("TOOLS: pairing_confirm fremder Chat → ablehnen", /no pending/.test(r.content[0].text) && !isChatAllowed(cwd, "-666"));
 
@@ -139,7 +139,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   setQrRun(async () => ({ ok: false, error: "timeout after 5000ms" }));
   r = await pi.tools.telegram_pairing_start.execute("t15", {});
   check("QR fallback: timeout → notice with reason", /QR unavailable \(timeout after 5000ms\)/.test(r.content[0].text) && r.details?.qr_available === false);
-  // getMe-error → manueller Link/Token wie bisher, NO invalid QR.
+  // getMe-error → manueller Link/Token as before, NO invalid QR.
   setQrRun(async () => ({ ok: true, output: "█▀█" }));
   globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ ok: false, description: "Unauthorized" }) });
   r = await pi.tools.telegram_pairing_start.execute("t16", {});
@@ -149,7 +149,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
     if (String(url).includes("/getMe")) return { ok: true, json: async () => ({ ok: true, result: { username: "mybot" } }) };
     return { ok: true, json: async () => ({ ok: true }) };
   };
-  // Echter qrencode-Smoke (only if installiert), otherwise bewusst skipped.
+  // Echter qrencode-Smoke (only if installiert), otherwise deliberately skipped.
   setQrRun();
   if (fs.existsSync("/usr/bin/qrencode") || fs.existsSync("/usr/local/bin/qrencode")) {
     const real = await generatePairingQr("https://t.me/mybot?start=deadbeefdeadbeef");
@@ -212,9 +212,9 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   // Bestandsfall WITHOUT Gruppe: Default-Chat stays (Regression).
   globalThis.fetch = sendFetch();
   let r = await pi.tools.telegram_send.execute("g1", { text: "hallo" });
-  check("GROUP: without Bindung → Default-Chat (Bestand unchanged)", r.details?.ok === true && sends[0]?.chat_id === "424242", JSON.stringify(sends));
+  check("GROUP: without a binding → Default-Chat (Bestand unchanged)", r.details?.ok === true && sends[0]?.chat_id === "424242", JSON.stringify(sends));
 
-  // Legacy-Bindung create + Gruppen-Proposal vorbereiten.
+  // Legacy-binding create + Gruppen-Proposal vorbereiten.
   const shared = await import("../src/telegram/shared.ts");
   const grp = await import("../src/telegram/group.ts");
   const { computeSpaceId } = await import("../src/message/session.ts");
@@ -270,18 +270,18 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
   const inv = await pi.tools.telegram_invite_link.execute("g7", {});
   check("GROUP: invite-link Default = Gruppe", /t\.me/.test(inv.content[0].text) && inviteCalls.some((c) => c.includes("createChatInviteLink")) && inviteCalls.some((c) => c.includes("-700")), JSON.stringify(inviteCalls));
 
-  // Review-Fund: reply_to_message_id is with Gruppen-Bindung allowed (eindeutiges target).
+  // Review-Fund: reply_to_message_id is with Gruppen-binding allowed (eindeutiges target).
   sends.length = 0;
   const sharedR = await import("../src/telegram/shared.ts");
   sharedR.recordReply(cwd, "-700", 4242);
   globalThis.fetch = sendFetch();
   const rep = await pi.tools.telegram_send.execute("g8", { text: "antwort", reply_to_message_id: "4242" });
-  check("GROUP: reply_to with Bindung → Send an the Gruppe", rep.details?.ok === true && sends[0]?.chat_id === "-700" && sends[0]?.reply_to_message_id === 4242, JSON.stringify(sends));
+  check("GROUP: reply_to with binding → Send an the Gruppe", rep.details?.ok === true && sends[0]?.chat_id === "-700" && sends[0]?.reply_to_message_id === 4242, JSON.stringify(sends));
   const repBad = await pi.tools.telegram_send.execute("g9", { text: "x", reply_to_message_id: "999999" });
   check("GROUP: reply_to unknown → error (chat-scope)", repBad.details?.ok !== true && /unknown reply_to_message_id/.test(repBad.content[0].text));
 
   // Review-Punkt 3: Group-Mode (Default) ⇒ Legacy-Default without Claim is deny.
-  // Eigener Workspace WITHOUT Gruppen-Bindung and WITHOUT Claims.
+  // Eigener Workspace WITHOUT Gruppen-binding and WITHOUT Claims.
   const fcCwd = mkCwd(); const prevFcCwd = process.cwd(); process.chdir(fcCwd);
   const gdirX = (await import("../src/telegram/registry.ts")).routerDirForToken("GROUPTOOLTOKEN", mkCwd());
   process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdirX);
@@ -300,7 +300,7 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
     const gdirY = routerDirForToken("GROUPTOOLTOKEN", mkCwd());
     process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdirY);
     process.env.TELEGRAM_GROUP_MODE = "1";
-    // Bindung im Workspace + Claim eines ANDEREN Workspaces for dieselbe Gruppe.
+    // binding im Workspace + Claim eines ANDEREN Workspaces for dieselbe Gruppe.
     const { writeFileSync, mkdirSync } = await import("node:fs");
     mkdirSync(path.join(fcCwd2, ".mux"), { recursive: true });
     writeFileSync(path.join(fcCwd2, ".mux", "telegram-group.json"), JSON.stringify({ space: (await import("../src/message/session.ts")).computeSpaceId(fcCwd2), chatId: "-700", kind: "group", confirmedAt: new Date().toISOString() }));
@@ -314,7 +314,7 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
     restoreChatClaim("-700", null, gdirY);
     sends.length = 0;
     const rr2 = await pi.tools.telegram_send.execute("g13", { text: "gruppe" });
-    check("GROUP: without Claim stays the Bindung massgeblich", rr2.details?.ok === true && sends[0]?.chat_id === "-700");
+    check("GROUP: without Claim stays the binding massgeblich", rr2.details?.ok === true && sends[0]?.chat_id === "-700");
     process.chdir(back);
   }
 
@@ -372,7 +372,7 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
   claimChat(cwd, { space: computeSpaceId(cwd), chatId: "424242", kind: "private", source: "workspace-file" }, gdir3);
   sends.length = 0;
   const r3 = await pi3.tools.telegram_send.execute("d4", { text: "eigener Chat" });
-  check("CLAIM-OUT: eigener Owner → Send wie bisher", r3.details?.ok === true && sends[0]?.chat_id === "424242");
+  check("CLAIM-OUT: eigener Owner → Send as before", r3.details?.ok === true && sends[0]?.chat_id === "424242");
 
   // Invite after Legacy-Disable: disabled Claim ⇒ deny.
   const gdir4 = routerDirForToken("CLAIMTOKEN", mkCwd());
@@ -431,7 +431,7 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
   fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
   fs.writeFileSync(grp.disabledChatsFile(cwd), JSON.stringify({ chats: [{ chatId: OLD, reason: "user-reset" }] }));
   const sync = grp.syncWorkspaceClaims(cwd, { dir });
-  check("TOMB-OUT: sync spiegelt the block als disabled-Claim",
+  check("TOMB-OUT: sync spiegelt the block as disabled-Claim",
     JSON.stringify(sync.disabled) === JSON.stringify([OLD]) && reg.resolveChat(OLD, dir).reason === "disabled", JSON.stringify(sync));
 
   hits.length = 0;
@@ -459,7 +459,7 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
   r = await pi.tools.telegram_send.execute("o7", { text: "old", chat_id: OLD });
   check("TOMB-OUT: the registry block holds even with an invalid file", r.details?.ok !== true && hits.length === 0, r.content[0].text);
 
-  // approval is explizit: Eintrag removes ⇒ block weg (Registry-Claim stays
+  // approval is explizit: entry removes ⇒ block gone (Registry-Claim stays
   // still the second level — ein Sync without disabled:false re-enabled not).
   fs.writeFileSync(grp.disabledChatsFile(cwd), JSON.stringify({ chats: [] }));
   check("TOMB-OUT: empty Tombstone-Liste → no deny from the file", grp.disabledChatReason(cwd, OLD) === null);
@@ -494,11 +494,11 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
   // Parameter existiert and the Aufruf WITHOUT chat_id funktioniert (siehe u1).
   check("UNBIND-TOOL: chat_id-Parameter present (optional im echten Schema)", !!pi.tools.telegram_group_unbind.parameters?.chat_id);
 
-  // Without Bindung → error.
+  // Without a binding → error.
   const none = await pi.tools.telegram_group_unbind.execute("u1", {});
-  check("UNBIND-TOOL: without Bindung → Fehlermeldung", none.details?.ok !== true && /Group unbind failed/.test(none.content[0].text), none.content[0].text);
+  check("UNBIND-TOOL: without a binding → Fehlermeldung", none.details?.ok !== true && /Group unbind failed/.test(none.content[0].text), none.content[0].text);
 
-  // Bindung herstellen (membership is enough) and then unbinden.
+  // binding herstellen (membership is enough) and then unbinden.
   const g = await import("../src/telegram/group.ts");
   const shared = await import("../src/telegram/shared.ts");
   shared.createPairing(cwd);
@@ -510,7 +510,7 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
   check("UNBIND-TOOL: Voraussetzung Confirm ok", conf.details?.ok === true, conf.content[0].text);
   const un = await pi.tools.telegram_group_unbind.execute("u3", {});
   check("UNBIND-TOOL: Unbind → Erfolg + Chat im Text", un.details?.ok === true && un.details.chat_id === "-800" && /-800/.test(un.content[0].text) && /no fallback|stays disabled/i.test(un.content[0].text), un.content[0].text);
-  check("UNBIND-TOOL: Bindung weg", g.readGroupBinding(cwd) === null);
+  check("UNBIND-TOOL: binding gone", g.readGroupBinding(cwd) === null);
   check("UNBIND-TOOL: Legacy stays disabled (no Fallback)", g.legacyStatus(cwd).legacyDisabled === true);
   const after = await pi.tools.telegram_send.execute("u4", { text: "x" });
   check("UNBIND-TOOL: Send after Unbind → deny (no Legacy-Fallback)", after.details?.ok !== true && /(disabled|not claimed)/.test(after.content[0].text), after.content[0].text);

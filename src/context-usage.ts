@@ -17,13 +17,13 @@ export type ContextUsageMeta = {
   tokens: number | null;
   /** Context window of this agent's model (not globally fixed!). */
   contextWindow: number;
-  /** Anteil in Prozent (0..100+); null = unbekannt. */
+  /** Share in percent (0..100+); null = unknown. */
   percent: number | null;
   /** ISO timestamp of the read — the basis for stale detection. */
   at: string;
 };
 
-/** Standard-Altersgrenze: ab hier gilt ein published Wert als veraltet. */
+/** Default staleness threshold: from here on a published value counts as stale. */
 export const CONTEXT_USAGE_STALE_MS = 15 * 60 * 1000; // 15 min
 
   /** Finite, non-negative number (0 is allowed). */

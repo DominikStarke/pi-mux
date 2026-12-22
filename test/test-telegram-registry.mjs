@@ -43,8 +43,8 @@ const dir = mkDir();
   check("CLAIM: erster Claim", claimChat("/w/a", { space: "sp-a", chatId: "-100", kind: "group", source: "group-binding" }, d).ok === true);
   const r = resolveChat("-100", d);
   check("CLAIM: routet on space+cwd", r.ok === true && r.space === "sp-a" && r.cwd === path.resolve("/w/a") && r.kind === "group");
-  // Gleicher Workspace erneut → no Konflikt (idempotent).
-  check("CLAIM: gleicher Workspace erneut → ok", claimChat("/w/a", { space: "sp-a", chatId: "-100", kind: "group", source: "group-binding" }, d).ok === true);
+  // Gleicher Workspace again → no Konflikt (idempotent).
+  check("CLAIM: the same Workspace again → ok", claimChat("/w/a", { space: "sp-a", chatId: "-100", kind: "group", source: "group-binding" }, d).ok === true);
   // Another workspace, the same chat → collision ⇒ ambiguous for ALL.
   const coll = claimChat("/w/b", { space: "sp-b", chatId: "-100", kind: "group", source: "group-binding" }, d);
   check("CLAIM: fremder Workspace → collision", coll.ok === false && coll.reason === "collision");
@@ -68,7 +68,7 @@ const dir = mkDir();
   check("CLAIM:leerer Chat → no Claim", claimChat("/w/a", { space: "sp-a", chatId: "  ", kind: "group", source: "group-binding" }, d3).ok === false);
 }
 
-// ─── 3. Token-Index: only Hashes global, Ablauf, Entfernen ─────────────────────
+// ─── 3. Token-Index: only Hashes global, flow, Entfernen ─────────────────────
 {
   const d = mkDir();
   const secret = "deadbeefcafebabe";
@@ -98,7 +98,7 @@ const dir = mkDir();
 // ─── 4. Zentraler Offset + Migrationsentscheidung ─────────────────────────────
 {
   const d = mkDir();
-  check("OFFSET: nichts gesetzt → null", readCentralOffset(d) === null);
+  check("OFFSET: nothing set → null", readCentralOffset(d) === null);
   writeCentralOffset(4242, d);
   check("OFFSET: zentral persistiert", readCentralOffset(d) === 4242 && fs.existsSync(centralOffsetFile(d)));
   check("OFFSET: Legacy-File eines Workspaces read", (() => {

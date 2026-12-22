@@ -5,7 +5,7 @@
  * `getUpdates` and distributes the updates to the workspaces via the global
  * registry
  * (chat_id → Workspace). Regeln:
- *  - genau EIN Consumer (Ownership liegt im globalen Router-Lock, runtime.ts);
+ *  - exactly ONE consumer (ownership lives in the global router lock, runtime.ts);
  *  - unknown, ambiguous or disabled chat ⇒ default-deny
     (no frame, no guessing, diagnosis in the registry/log stream);
  *  - `/start <token>` is disambiguated through the global token hash index:
@@ -91,7 +91,7 @@ export async function pollRoutedUpdates(opts: {
   serverUrl?: string;
   timeoutMs?: number;
   limit?: number;
-  /** Start-Offset; undefined ⇒ zentral gelesen. OFFSET_SKIP_BACKLOG ⇒ Backlog
+/** Start offset; undefined ⇒ read centrally. OFFSET_SKIP_BACKLOG ⇒ backlog
    *  drop the backlog (advance the offset, WITHOUT delivering). */
   offset?: number;
 }): Promise<RouterResult> {
@@ -150,7 +150,7 @@ export async function pollRoutedUpdates(opts: {
       if (chatId) {
         // Health signal = MEMBERSHIP (admin rights are not required).
         const left = status === "left" || status === "kicked";
-        noteChatHealth(chatId, { memberOk: !left, note: left ? `bot ${status}` : (status || "unbekannt") }, dir);
+noteChatHealth(chatId, { memberOk: !left, note: left ? `bot ${status}` : (status || "unknown") }, dir);
       }
       res.processed++; res.skipped++; advance();
       continue;

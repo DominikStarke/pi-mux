@@ -61,12 +61,12 @@ export function startTelegramPoller(cwd: string, opts?: PollerStartOptions): Pol
   try {
     res = ensure(cwd);
   } catch (e: any) {
-    return { ok: false, warning: redactSecret(token, `Poller-Start fehlgeschlagen: ${e?.message || e}`) };
+    return { ok: false, warning: redactSecret(token, `poller start failed: ${e?.message || e}`) };
   }
   // Only an explicitly true `ok` counts as success: undefined/null/false (broken
   // starter, wrong signature) is an error, not a silent failure.
   if (res?.ok === true) return { ok: true };
-  return { ok: false, warning: redactSecret(token, String(res?.error || "Poller-Start fehlgeschlagen (unbekannter Fehler)")) };
+  return { ok: false, warning: redactSecret(token, String(res?.error || "poller start failed (unknown error)")) };
 }
 
 /** Lifecycle cleanup on repeated session_start (/new, /reload): dispose the

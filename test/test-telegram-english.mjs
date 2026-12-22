@@ -26,8 +26,10 @@ const scope = [
 ];
 
 /** German function words (whole words only — no English false positives). */
-const GERMAN_WORDS = ["not", "for", "and", "the", "die", "das", "den", "des", "dem", "is", "are", "was", "is", "are", "on", "from", "with", "after", "without", "but", "if", "then", "so", "only", "from the", "to the", "to the", "ins", "can", "should", "more", "always", "already", "eine", "einen", "einer", "einem", "that", "or", "with the", "its", "whose", "because", "therefore", "zwar", "however", "thus", "ggf", "over", "under", "between"];
-const WORD_RE = new RegExp(`\\b(${GERMAN_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "gi");
+const GERMAN_WORDS = ["nicht", "für", "und", "der", "die", "das", "den", "des", "dem", "ist", "sind", "war", "wird", "werden", "auf", "aus", "bei", "nach", "ohne", "aber", "wenn", "dann", "auch", "nur", "vom", "zur", "zum", "ins", "kann", "soll", "mehr", "immer", "schon", "eine", "einen", "einer", "einem", "dass", "oder", "beim", "seine", "dessen", "weil", "daher", "zwar", "jedoch", "somit", "ggf", "über", "unter", "zwischen"];
+// \b does not work for umlaut-initial words (JS \w is ascii-only), so the boundary
+// is defined over unicode letters/numbers.
+const WORD_RE = new RegExp(`(?<![\\p{L}\\p{N}_])(${GERMAN_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}_])`, "iu");
 const UMLAUT_RE = /[äöüÄÖÜß]/;
 
 /** Strip identifiers that legitimately contain German-looking fragments. */
@@ -57,12 +59,12 @@ check(`LANGUAGE: no German leftovers in ${scope.length} telegram files`, finding
 
 // The check must actually detect German (self-test, no false negatives).
 {
-  const sample = "// dies is ein deutscher Kommentar with Umlauten äöü";
+  const sample = "// dies ist ein deutscher Kommentar mit Umlauten äöü";
   check("LANGUAGE self-test: detects German words + umlauts", WORD_RE.test(sample) && UMLAUT_RE.test(sample));
   const english = "// this is an english comment with tools like telegram_group_confirm and env TELEGRAM_CHAT_ID";
   check("LANGUAGE self-test: english text with tool/env names stays clean",
     !WORD_RE.test(sanitize(english)) && !UMLAUT_RE.test(sanitize(english)));
-  const mixed = "const x = `valid until ${t}`; // valid until";
+  const mixed = "const x = `valid until ${t}`; // gültig bis";
   check("LANGUAGE self-test: catches German in a mixed line", WORD_RE.test(sanitize(mixed)) || UMLAUT_RE.test(sanitize(mixed)));
 }
 

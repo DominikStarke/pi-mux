@@ -187,7 +187,7 @@ check("server keeps running after receiver stop", (await fetch(`${muxUrl()}/heal
     "model: llamacpp/qwen4",   // slashes in the value
     "thinking: high",
     "parent: orchestrator",
-    "unbekanntFeld: x",        // unknown → stored, harmless
+    "unknownField: x",         // unknown → stored, harmless
     "tools:",
     "  - read",
     "  - bash",
@@ -370,7 +370,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 }
 
 // ─── E2E: Delivery v1 — Outbox / Ack (isierter Server on eigenem Port) ──
-// Eigene Server-Instanz with kurzem TTL (1s) + Cap 5, with it Ablauf/Grenzen
+// Eigene Server-Instanz with kurzem TTL (1s) + Cap 5, with it flow/Grenzen
 // without Wartezeiten testbar are. Raw-SSE-Client statt receiveLoop (volles
 // Kontroll- over Reconnects); message.ts stays untouched (package A3).
 {
@@ -396,7 +396,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     return { status: r.status, data: await r.json() };
   };
 
-  // Minimaler SSE-Client: sammelt Data-Frames als Objekte.
+  // Minimaler SSE-Client: sammelt Data-Frames as Objekte.
   const openStream = (uuid, name) => {
     const frames = [];
     const ctrl = new AbortController();
@@ -439,7 +439,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("OUTBOX: offline → parked (queued:true, delivered:[])",
     m1.data.ok === true && m1.data.queued === true && Array.isArray(m1.data.delivered) && m1.data.delivered.length === 0 && typeof m1.data.id === "string");
 
-  // 3. Ack removes the Id SOFORT — Reconnect liefert nichts more.
+  // 3. Ack removes the Id SOFORT — Reconnect liefert nothing more.
   const ack1 = await post("/ack", { uuid: OB_UUID, ids: [m1.data.id] });
   check("OUTBOX: ack removed:1", ack1.data.ok === true && ack1.data.removed === 1);
   const ack2 = await post("/ack", { uuid: OB_UUID, ids: ["fremd-id-xyz"] });
@@ -459,7 +459,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   await s3.close();
   await settle(400);
 
-  // 5. TTL-Ablauf: not abgeholte Entries verschwinden after TTL.
+  // 5. TTL-flow: not abgeholte Entries verschwinden after TTL.
   const m3 = await post("/msg", { from: "src", to: "obx", text: "verfall-reich" });
   await settle(1500); // TTL = 1s
   const s4 = openStream(OB_UUID, "obx");
@@ -480,28 +480,28 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 
   // 7. Unbekanntes target stays 404 (never connected, no Outbox-Historie).
   const nf = await post("/msg", { from: "src", to: "niemand-je-gesehen", text: "x" });
-  check("OUTBOX: unbekanntes target → 404", nf.status === 404 && nf.data.ok === false);
+  check("OUTBOX: unknown target → 404", nf.status === 404 && nf.data.ok === false);
 
 }
 
 // ─── Unit: status presence (.mux/status.json, Phase B1) ───────────────────
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-status-"));
-  // 1. Upsert legt Eintrag an (idle).
+  // 1. upsert creates an entry (idle).
   statusUpsert(dir, "alpha", { uuid: "u1", pid: 1, space: "sp-x", startedAt: "t0", state: "idle", since: "t0" });
-  check("STATUS: upsert legt Eintrag an", statusRead(dir).alpha?.state === "idle" && statusRead(dir).alpha?.uuid === "u1");
+  check("STATUS: upsert creates an entry", statusRead(dir).alpha?.state === "idle" && statusRead(dir).alpha?.uuid === "u1");
 
   // 2. Transition busy: since is updates.
   statusUpsert(dir, "alpha", { state: "busy", since: "t1" });
   check("STATUS: busy-Transition updates state+since", statusRead(dir).alpha?.state === "busy" && statusRead(dir).alpha?.since === "t1");
 
-  // 3. Zweiter Agent overwrites fremden Eintrag NOT.
+  // 3. a second agent does NOT overwrite a foreign entry.
   statusUpsert(dir, "beta", { uuid: "u2", pid: 2, startedAt: "t0", state: "idle", since: "t0" });
   check("STATUS: entries coexist", statusRead(dir).alpha?.uuid === "u1" && statusRead(dir).beta?.uuid === "u2");
 
   // 4. Remove (shutdown) — only eigener Key.
   statusRemove(dir, "alpha");
-  check("STATUS: remove removes only eigenen Eintrag", statusRead(dir).alpha === undefined && statusRead(dir).beta?.uuid === "u2");
+  check("STATUS: remove removes only eigenen entry", statusRead(dir).alpha === undefined && statusRead(dir).beta?.uuid === "u2");
 
   // 5. Unbekannten removes: No-op, no Crash.
   statusRemove(dir, "ghost");
@@ -579,9 +579,9 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   ingestFrame(mkFrame({ text: "follows-later", urgent: false }), spyPi, st, me);
   check("URGENT-CLIENT: urgent:false → deliverAs followUp + triggerTurn",
     opts.length === 1 && opts[0].deliverAs === "followUp" && opts[0].triggerTurn === true);
-  ingestFrame(mkFrame({ text: "sofort" }), spyPi, st, me);
-  ingestFrame(mkFrame({ text: "so sofort", urgent: true }), spyPi, st, me);
-  check("URGENT-CLIENT: omitted/true → no deliverAs (Steering wie bisher)",
+  ingestFrame(mkFrame({ text: "right away" }), spyPi, st, me);
+  ingestFrame(mkFrame({ text: "so right away", urgent: true }), spyPi, st, me);
+  check("URGENT-CLIENT: omitted/true → no deliverAs (Steering as before)",
     opts.length === 3 && !("deliverAs" in opts[1]) && !("deliverAs" in opts[2]) && opts[1].triggerTurn === true && opts[2].triggerTurn === true);
 }
 
@@ -589,23 +589,23 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 {
   // Fixture: file with 100 numbered lines + a subdirectory file.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-ctx-"));
-  fs.writeFileSync(path.join(dir, "datei.txt"), Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n"));
+  fs.writeFileSync(path.join(dir, "file.txt"), Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n"));
   fs.mkdirSync(path.join(dir, "sub"), { recursive: true });
   fs.writeFileSync(path.join(dir, "sub", "a.txt"), "A1\nA2\nA3\n");
 
   // 1. With Bereich → GENAU this Ausschnitt (inclusive), no Nachbarn.
-  const r1 = expandContextRefs(dir, ["datei.txt:10-20"], new Date(2026, 0, 1, 12, 34, 56));
+  const r1 = expandContextRefs(dir, ["file.txt:10-20"], new Date(2026, 0, 1, 12, 34, 56));
   check("CTX: Bereich → exakter Ausschnitt",
-    r1.includes("line 10") && r1.includes("line 20") && !r1.includes("line 9\n") && !r1.includes("line 21") && r1.includes("── datei.txt:10-20 (snapshot 12:34:56) ──"));
+    r1.includes("line 10") && r1.includes("line 20") && !r1.includes("line 9\n") && !r1.includes("line 21") && r1.includes("── file.txt:10-20 (snapshot 12:34:56) ──"));
 
   // 2. Without Bereich → Dateianfang, cap 40 Zeilen (line 41 missing).
-  const r2 = expandContextRefs(dir, ["datei.txt"]);
+  const r2 = expandContextRefs(dir, ["file.txt"]);
   check("CTX: without Bereich → Dateianfang (cap 40 Zeilen)",
     r2.includes("line 1\n") && r2.includes("line 40\n") && !r2.includes("line 41") && r2.includes("truncated"));
 
   // 3. Pfad-Escape (../ and absolut) → rejected, Referenz stays sichtbar.
   const r3 = expandContextRefs(dir, ["../geheim.txt", "/etc/passwd"]);
-  check("CTX: Pfad-Escape/absolut → rejected + als Text sichtbar",
+  check("CTX: Pfad-Escape/absolut → rejected + as Text sichtbar",
     r3.includes("[context] ../geheim.txt (not embedded:") && r3.includes("[context] /etc/passwd (not embedded:") && !r3.includes("root:"));
 
   // 4. unresolvable → reason visible.
@@ -619,12 +619,12 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     r5.includes("── riesig.txt") && r5.includes("truncated") && Buffer.byteLength(r5) < 5000);
 
   // 6. Gesamt-Cap: only 3 voll eingebacken, 4. stays Referenzliste.
-  const r6 = expandContextRefs(dir, ["sub/a.txt", "datei.txt:1-5", "datei.txt:50-55", "datei.txt:60-65"]);
+  const r6 = expandContextRefs(dir, ["sub/a.txt", "file.txt:1-5", "file.txt:50-55", "file.txt:60-65"]);
   const blocks = (r6.match(/── /g) || []).length;
-  check("CTX: cap 3 eingebacken, Rest als [context]-Liste",
-    blocks === 3 && r6.includes("[context] datei.txt:60-65 (not embedded: cap 3"));
+  check("CTX: cap 3 eingebacken, Rest as [context]-Liste",
+    blocks === 3 && r6.includes("[context] file.txt:60-65 (not embedded: cap 3"));
 
-  // 7. Pure + deterministisch: gleicher Timestamp → identischer Output.
+  // 7. Pure + deterministisch: the same Timestamp → identischer Output.
   const t = new Date(2026, 0, 1, 7, 8, 9);
   check("CTX: pure/deterministisch", expandContextRefs(dir, ["sub/a.txt"], t) === expandContextRefs(dir, ["sub/a.txt"], t));
 
@@ -634,8 +634,8 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     return { status: r.status, data: await r.json() };
   };
   const settle = (ms) => new Promise((r) => setTimeout(r, ms));
-  // s2 (beta, uuid bbbb…) was last connected → als offline parkbar known.
-  const q = await post("/msg", { from: "src", to: "beta", text: "b3-wire", context: ["datei.txt:1-3"] });
+  // s2 (beta, uuid bbbb…) was last connected → as offline parkbar known.
+  const q = await post("/msg", { from: "src", to: "beta", text: "b3-wire", context: ["file.txt:1-3"] });
   check("CTX-WIRE: offline-Park with context accepts", q.data.ok === true && q.data.queued === true);
   const frames = [];
   const ctrl = new AbortController();
@@ -656,7 +656,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   })();
   await settle(600);
   const f = frames.find((x) => x.id === q.data.id);
-  check("CTX-WIRE: Redelivery keeps context-field", !!f && Array.isArray(f.context) && f.context[0] === "datei.txt:1-3");
+  check("CTX-WIRE: Redelivery keeps context-field", !!f && Array.isArray(f.context) && f.context[0] === "file.txt:1-3");
   // backwards compatibility: without context ⇒ NO field im Frame.
   const q2 = await post("/msg", { from: "src", to: "beta", text: "b3-without" });
   await settle(300);
@@ -671,10 +671,10 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const st = { active: true, runBusy: false };
   const sess = { uuid: "b3-unit-uuid", name: "beta", cwd: dir };
   const mkFrame = (obj) => `data: ${JSON.stringify({ id: Math.random().toString(36).slice(2), ts: "t", from: "src", to: "beta", ...obj })}\n\n`;
-  ingestFrame(mkFrame({ text: "sieh zu", context: ["datei.txt:3-5"] }), spyPi, st, sess);
+  ingestFrame(mkFrame({ text: "look into it", context: ["file.txt:3-5"] }), spyPi, st, sess);
   const c = inbox[0]?.m?.content || "";
   const noteIdx = c.indexOf("(Nobody reads");
-  const blockIdx = c.indexOf("── datei.txt:3-5 (snapshot");
+  const blockIdx = c.indexOf("── file.txt:3-5 (snapshot");
   check("CTX-EINBAU: Block before Reply-Note + korrekter Ausschnitt",
     blockIdx !== -1 && noteIdx !== -1 && blockIdx < noteIdx && c.includes("line 3") && c.includes("line 5") && !c.includes("line 6\n"));
 
@@ -692,7 +692,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("HO: load without folder → null", loadHandoff(dir, "alpha") === null);
   check("HO: list without folder → []", Array.isArray(listHandoffs(dir)) && listHandoffs(dir).length === 0);
 
-  // 2. save → load Roundtrip (save legt .mux/handoffs/ rekursiv an).
+  // 2. save → load Roundtrip (save creates .mux/handoffs/ rekursiv an).
   const ok = saveHandoff(dir, "alpha", "agent2", "Kern: Server-Routing steht.", { next: "E2E laufen lassen", context: ["src/server.ts:63-70"] });
   check("HO: save returns true + creates the folder", ok === true && fs.existsSync(path.join(dir, ".mux", "handoffs", "alpha.md")));
   const content = loadHandoff(dir, "alpha");
@@ -706,7 +706,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   // 3. Context-Refs stehen WORTGETREU in the file (B3-Referenzen unchanged).
   const raw = raw0;
   const ctxSection = raw.split("## Context")[1] || "";
-  check("HO: Context-Refs wortgetreu als Liste", ctxSection.includes("- src/server.ts:63-70"));
+  check("HO: Context-Refs wortgetreu as Liste", ctxSection.includes("- src/server.ts:63-70"));
 
   // 4. Task-name-Escapes are rejected (no Slashes/.., no Absolutpfade).
   for (const bad of ["../evil", "a/b", "..", "", "./x", "/abs/path", "a\\b", "a b", "x".repeat(65)]) {
@@ -779,9 +779,9 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   // 2. Expansion: Selbst raus; Unbekannter Raum → error.
   const exp1 = expandRoomTarget(dirR, "rr-test", "agentX");
   check("ROOMS-EXPAND: leerer Raum (only Selbst) → error, no sinnloses Fanout", exp1.ok === false, JSON.stringify(exp1));
-  joinRooms(dirR, "rm-a", ["rm-a", "rm-b"]); // rm-b existiert not als Prozess — only for Unbekannt-Test irrelevant
+  joinRooms(dirR, "rm-a", ["rm-a", "rm-b"]); // rm-b existiert not as Prozess — only for Unknown-Test irrelevant
   const exp2 = expandRoomTarget(dirR, "missing-name", "jemand");
-  check("ROOMS-EXPAND: unbekannter Raum → error", exp2.ok === false && /unknown room/.test(exp2.error), JSON.stringify(exp2));
+  check("ROOMS-EXPAND: unknown room → error", exp2.ok === false && /unknown room/.test(exp2.error), JSON.stringify(exp2));
 
   // 3. E2E: Fanout over targets[] reaches ALL members under ONE msg id.
   const post = async (route, body) => {
@@ -882,7 +882,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("SKILLS: parse reads skills:-Liste", Array.isArray(defS.skills) && defS.skills.length === 2 && defS.skills[0] === "web-research");
   check("SKILLS: Empty-Check erkennt skills-only Def", loadAgentDef(writeTempFile(defFile, "skills:\n  - x\n")) !== null);
 
-  // 2. resolveSkillPath — all four Pfade:
+  // 2. resolveSkillPath — all four paths:
   check("SKILLS: absolut → unchanged", resolveSkillPath(defFile, cwd, absDir) === absDir);
   check("SKILLS: name → <def-dir>/skills/<name>", resolveSkillPath(defFile, cwd, "web-research") === path.join(defDir, "skills", "web-research"));
   check("SKILLS: relativer Pfad → relativ to the def-dir", resolveSkillPath(defFile, cwd, "../shared/pdf-tools") === path.join(dir, "shared", "pdf-tools"));
@@ -890,7 +890,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("SKILLS: fehlend → weggelassen (null, no Throw)", resolveSkillPath(defFile, cwd, "missing-name") === null && resolveSkillPath(defFile, cwd, "") === null);
 
   // 3. resources_discover-Semantik (handler-Logik nachgebaut, da index.ts
-  //    pi not exportiert): only skillPaths if skills gesetzt, never werfen.
+  //    pi not exportiert): only skillPaths if skills set, never werfen.
   const discover = (def, source) => {
     try {
       if (!def?.skills?.length || !source) return { skillPaths: [] };
@@ -898,7 +898,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     } catch { return { skillPaths: [] }; }
   };
   check("SKILLS: discover without skills → empty", discover({ name: "x" }, null).skillPaths.length === 0);
-  check("SKILLS: discover liefert gematchte Pfade",
+  check("SKILLS: discover liefert matched paths",
     discover(defS, defFile).skillPaths.length === 2 && discover(defS, defFile).skillPaths[0] === path.join(defDir, "skills", "web-research"));
   check("SKILLS: discover never throws (kaputte source → all References fehlen)", discover(defS, "/nonexistent-x/agent.yaml").skillPaths.length === 0);
 }
@@ -924,7 +924,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   check("PROMPTS: parse reads prompts:-Liste", Array.isArray(defP.prompts) && defP.prompts.length === 2 && defP.prompts[0] === "review");
   check("PROMPTS: Empty-Check erkennt prompts-only Def", loadAgentDef(writeTempFile(defFile, "prompts:\n  - x\n")) !== null);
 
-  // 2. resolvePromptPath — all Pfade + fehlend:
+  // 2. resolvePromptPath — all paths + fehlend:
   check("PROMPTS: absolut → unchanged", resolvePromptPath(defFile, cwd, absDir) === absDir);
   check("PROMPTS: name → <def-dir>/prompts/<name>", resolvePromptPath(defFile, cwd, "review") === path.join(defDir, "prompts", "review"));
   check("PROMPTS: relativer Pfad → relativ to the def-dir", resolvePromptPath(defFile, cwd, "../shared/lint") === path.join(dir, "shared", "lint"));
@@ -932,7 +932,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   check("PROMPTS: fehlend → weggelassen (null, no Throw)", resolvePromptPath(defFile, cwd, "missing-name") === null && resolvePromptPath(defFile, cwd, "") === null);
 
   // 3. discover-Semantik (handler-Logik nachgebaut wie im SKILLS-Check):
-  //    promptPaths only if prompts gesetzt; skillPaths UNAFFECTED; never werfen.
+  //    promptPaths only if prompts set; skillPaths UNAFFECTED; never werfen.
   const discover = (def, source) => {
     try {
       if (!def) return { skillPaths: [], promptPaths: [] };
@@ -960,7 +960,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   const dirM = fs.mkdtempSync(path.join(os.tmpdir(), "mux-mcp-"));
   check("MCP: Empty-Check erkennt mcp-only Def", loadAgentDef(writeTempFile(path.join(dirM, "d.yaml"), "mcp:\n  - x\n")) !== null);
 
-  // 2. resolveMcpConfigs (nutzt jetzt parseMcpYaml) — gefunden / fehlend / invalid / only-named.
+  // 2. resolveMcpConfigs (now uses parseMcpYaml) — found / missing / invalid / only-named.
   const yamlCfg = [
     "mcpServers:",
     "  jira:",
@@ -1084,7 +1084,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   registerTelegramTools(piHalfCfg, TypeStub);
   check("TELEGRAM: only Token → registriert (First-Chat-Fix)", !!piHalfCfg.tools.telegram_send && !!piHalfCfg.tools.telegram_pairing_start);
 
-  // 3. Beide gesetzt → registriert (Schema has text-Parameter).
+  // 3. both set → registriert (the schema has a text parameter).
   process.env.TELEGRAM_CHAT_ID = "-100123";
   const piCfg = mkPi();
   registerTelegramTools(piCfg, TypeStub);
@@ -1166,14 +1166,14 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   check("USAGE: formatContextUsage → '8.5% · 44.5k/524k tokens'", formatContextUsage(freshUsage) === "8.5% · 44.5k/524k tokens");
   check("USAGE: formatContextUsage empty with tokens+percent null (after compaction)", formatContextUsage({ tokens: null, contextWindow: 524288, percent: null, at: now.toISOString() }) === "");
 
-  // 4. list_agents-Display: fresh Peer bekommt [ctx …], stale/fehlend/empty weg.
+  // 4. list_agents-Display: fresh Peer bekommt [ctx …], stale/fehlend/empty gone.
   statusUpsert(dir, "alpha", { uuid: "ua", pid: 11, space: "sp-x", startedAt: "t0", state: "busy", since: "t1", usage: freshUsage });
   statusUpsert(dir, "beta", { uuid: "ub", pid: 12, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { ...freshUsage, at: new Date(now.getTime() - 20 * 60 * 1000).toISOString() } }); // >15 min ⇒ stale
   statusUpsert(dir, "gamma", { uuid: "ug", pid: 13, space: "sp-x", startedAt: "t0", state: "idle", since: "t0" }); // old Format: no usage-field
-  statusUpsert(dir, "delta", { uuid: "ud", pid: 14, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { tokens: null, contextWindow: 524288, percent: null, at: now.toISOString() } }); // empty ⇒ weg
+  statusUpsert(dir, "delta", { uuid: "ud", pid: 14, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { tokens: null, contextWindow: 524288, percent: null, at: now.toISOString() } }); // empty ⇒ gone
   const iso = (min) => new Date(now.getTime() - min * 60 * 1000).toISOString();
   statusUpsert(dir, "epsilon", { uuid: "ue", pid: 16, space: "sp-x", startedAt: "t0", state: "idle", since: iso(60), usage: { tokens: 1200, contextWindow: 524288, percent: 0.2, at: iso(60) } }); // very old ⇒ last known value + stale
-  statusUpsert(dir, "zeta", { uuid: "uz", pid: 17, space: "sp-x", startedAt: "t0", state: "idle", since: iso(60), usage: { tokens: 10, contextWindow: 0, percent: null, at: iso(1) } }); // invalid (no Fenster) ⇒ weg
+  statusUpsert(dir, "zeta", { uuid: "uz", pid: 17, space: "sp-x", startedAt: "t0", state: "idle", since: iso(60), usage: { tokens: 10, contextWindow: 0, percent: null, at: iso(1) } }); // invalid (no Fenster) ⇒ gone
 
   const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }), Boolean: (o) => ({ type: "boolean", ...o }), Optional: (t, o) => ({ ...t, optional: true }), Array: (t, o) => ({ type: "array", ...o }) };
   const tools = {};

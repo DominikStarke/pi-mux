@@ -15,7 +15,7 @@ const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-int-"));
 const TOKEN = "123456789:AAHsecretTokenValue";
 
 // ─── 1. Opt-out is komplett still (umgebungsisoliert: TELEGRAM_POLL is in
-//      the real env must not be set — otherwise falls through with `poll: undefined` ?? onto
+//      the real env must not be set — otherwise in case through with `poll: undefined` ?? onto
 //      the Env-value back and the first case would be opt-in instead of opt-out.) ─────
 {
   const savedPoll = process.env.TELEGRAM_POLL;
@@ -120,9 +120,9 @@ for (const bad of [undefined, null, false, "ok", 0]) {
   const iClear = src.indexOf("clearTelegramWidget(telegramWidgetDispose");
   check("INDEX: lifecycle cleanup BEFORE the steps", iClear > 0 && iClear < iSteps);
   check("INDEX: Schritte verdrahten notify", /runTelegramSessionSteps\(cwd[\s\S]{0,400}ctx\.ui\.notify/.test(src));
-  check("INDEX: Auto-Pairing als Chat-Nachricht (triggerTurn false + Renderer)",
+  check("INDEX: Auto-Pairing as Chat-Nachricht (triggerTurn false + Renderer)",
     src.includes("pi.sendMessage(apMsg, { triggerTurn: false })") && src.includes("registerMessageRenderer(PAIRING_CHAT_TYPE"));
-  check("INDEX: no Dedup-Bedingung (reload/new zeigen bewusst erneut)",
+  check("INDEX: no dedup condition (reload/new show it again on purpose)",
     !src.includes("pairingAlreadyShown"));
   check("INDEX: no Widget for the new Anzeige (only old Cleanup)",
     !src.includes("setPairingWidget") && src.includes("clearTelegramWidget(telegramWidgetDispose"));
