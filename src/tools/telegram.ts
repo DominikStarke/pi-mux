@@ -233,8 +233,8 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     },
   });
 
-  // Pairing: random short-lived token; the poller only makes the exception for a valid
-  // Token die Ausnahme vor der Allowlist (Proposal). Confirm bleibt Pflicht.
+  // Pairing: random short-lived token; the poller only makes the exception before
+  // the allowlist (proposal). Confirmation stays mandatory.
   pi.registerTool({
     name: "telegram_pairing_start",
     label: "Telegram Pairing Start",

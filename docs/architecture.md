@@ -18,10 +18,10 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | `message/define-agent.ts` | `define_agent`: deterministischster Schreiber für `<cwd>/agents/<name>.yaml` (feste Feldreihenfolge, atomar, idempotent) + Shell-quotierter Startbefehl; startet NIE einen Agenten (Spec `docs/spec-define-agent.md`) |
 | `tools/web.ts` | Web tools: `web_fetch` (Jina Reader, no key) + `web_search` (Brave, only with `BRAVE_API_KEY`) |
 | `tools/telegram.ts` | Telegram tools: `telegram_send`, `telegram_invite_link`, `telegram_pairing_start`, `telegram_pairing_confirm` (registrieren ab `TELEGRAM_BOT_TOKEN`; First-Chat-Fix: send/invite melden Konfigurationsfehler beim Call, ohne Ziel-Chat konfiguriert) |
-| `telegram/registry.ts` | Globale Workspace-Registry (`~/.mux/telegram/`): Workspaces, Chat-Claims (chat_id→Workspace, Kollision⇒ambivalent⇒deny), Token-Hash-Index (nur sha256), zentraler Offset + explizite Migrationsentscheidung, Router-State |
-| `telegram/group.ts` | Workspace-Gruppe: Start-Group-Token (reuse/pending/lock), Confirm-Gates (pending/chatId/Space/Admin), Gruppen-Bindung, Claim-Spiegelung aus Workspace-Dateien |
-| `telegram/router.ts` | Shared Router (ein Consumer pro Token): chat_id-Routing mit default-deny, `/start`-Disambiguierung (startTokens=Gruppe, pairTokens=privates Pairing), `my_chat_member` nur Health, zentraler Offset, Reload-Health |
-| `telegram/*.ts` | Telegram-Ingress: `shared` (Pure-Helpers: Redaction, Allowlist, Replies, Pairing, Workspace-Status, Change-Registry), `api` (tgApi/getMe geteilt), `lock` (atomare Ownership-Locks), `poller` (getUpdates-Core), `runtime` (ensurePoller + Standalone-Loop), `autopair` (Workspace-Auto-Pairing + State), `chat` (Auto-Pairing als aufklappbare Chat-Nachricht), `ingress` (Server-Handler für `POST /ingress/telegram`), `integration` (Session-Schritte: Server→Poller→Auto-Pairing, State zurückgegeben) |
+| `telegram/registry.ts` | Global workspace registry (`~/.mux/telegram/<token-hash>/`): workspaces, chat claims (chat_id→workspace, collision⇒ambiguous⇒deny), token hash index (sha256 only), central offset + explicit migration decision, router state |
+| `telegram/group.ts` | Workspace group: start-group token (reuse/pending/lock), confirm gates (pending/chatId/space/membership), group binding, unbind + disabled tombstones, claim mirroring from the workspace files |
+| `telegram/router.ts` | Shared router (one consumer per token): chat_id routing with default-deny, `/start` disambiguation (startTokens=group, pairTokens=private pairing), `my_chat_member` health only, central offset, reload health |
+| `telegram/*.ts` | Telegram ingress: `shared` (pure helpers: redaction, allowlist, replies, pairing, workspace state, change registry), `api` (shared tgApi/getMe), `lock` (atomic ownership locks), `poller` (getUpdates core), `runtime` (ensurePoller + standalone loop), `autopair` (workspace auto pairing + state), `group`/`registry`/`router` (workspace groups), `chat` (auto pairing as an expandable chat message), `ingress` (server handler for `POST /ingress/telegram`), `integration` (session steps: server→poller→pairing, state returned) |
 | `secrets.ts` | Loads `~/.pi/agent/mux.env` (KEY=VALUE) into `process.env`; the real environment always wins |
 | `test/test-message.mjs` | Standalone smoke test (repo-root `test/`): `node test/test-message.mjs` (Node ≥ 23.6); own test server; port via `MUX_TEST_PORT` |
 | `test/test-define-agent.mjs` | Standalone-Tests für `define_agent`: Byte-Determinismus, Idempotenz, Listenreihenfolge, Namens-/Thinking-Validierung, Quote-Roundtrip, Prompt-Block, Suchpräzedenz, Startbefehl, Orchestrator-Freigabe |
@@ -75,23 +75,23 @@ Internal design — for contributors / anyone debugging. End-user guide: the
    Registration is unconditional — activated only where `tools:` lists it
    (`agents/orchestrator.yaml`); worker defs are unchanged. Details:
    [docs/spec-define-agent.md](spec-define-agent.md).
-8. **Telegram-Ingress (opt-in)**: nach bestätigtem Serveraufruf startet
-   `runTelegramSessionSteps()` (`telegram/integration.ts`) in der Reihenfolge
-   Server → Poller → Auto-Pairing. Der Poller läuft nur mit `TELEGRAM_POLL=1`,
-   sonst komplett still; Fehler werden als Warning gemeldet (Token redigiert)
-   und lassen den Session-Start nie kippen. Das Workspace-Auto-Pairing
-   (`telegram/autopair.ts`) zeigt auf dem elternlosen `TELEGRAM_ROUTE_TO`-Ziel
-   (Default orchestrator, Opt-out `TELEGRAM_AUTO_PAIR=0`) eine aufklappbare
-   **Chat-Nachricht** (`telegram/chat.ts`, eigener Renderer, kein Widget —
-   pi-1.10 schneidet Widget-Arrays bei 10 Zeilen ab) mit Pairing-Link/QR/Ablauf;
-   collapsed kurz, expanded voller QR ohne Limit; Modell-Content tokenfrei
-   (`triggerTurn:false`); Anzeige bei JEDEM session_start (reload/new bewusst
-   erneut, keine Dedup-Bedingung);
-   bei Bestätigung wird der Workspace-Status additiv geschrieben
-   (`.mux/telegram-workspace.json`). Das alte truncated Widget wird bei jedem
-   Start gecleart (`clearTelegramWidget`), es gibt keinen Widget-Listener mehr.
-   Zustellungen laufen durch `POST /ingress/telegram` und die üblichen
-   space+family-Filter (siehe [docs/telegram-setup.md](telegram-setup.md)).
+8. **Telegram ingress (opt-in)**: after the confirmed server call
+   `runTelegramSessionSteps()` (`telegram/integration.ts`) runs in the order
+   server → router → group → private auto pairing. The poller only runs with
+   `TELEGRAM_POLL=1`, otherwise completely silent; errors are reported as a
+   warning (token redacted) and never fail the session start. The workspace auto
+   pairing (`telegram/autopair.ts`) shows an expandable **chat message**
+   (`telegram/chat.ts`, own renderer, no widget — pi 1.10 cuts widget arrays at 10
+   lines) with pairing link/QR/expiry on the parent-less `TELEGRAM_ROUTE_TO`
+   target (default orchestrator, opt-out `TELEGRAM_AUTO_PAIR=0`); collapsed short,
+   expanded full QR without a limit; token-free model content
+   (`triggerTurn:false`); displayed on EVERY session start (reload/new re-show it
+   deliberately, no dedup condition); group mode is the default, so the private
+   pairing is suppressed (rollback `TELEGRAM_GROUP_MODE=0`). On confirmation the
+   workspace state is written additively (`.mux/telegram-workspace.json`); the old
+   truncated widget is cleared on every start (`clearTelegramWidget`), there is no
+   widget listener anymore. Delivery runs through `POST /ingress/telegram` and the
+   usual space+family filters (see [docs/telegram-setup.md](telegram-setup.md)).
 
 ## Delivery — at-least-once with Outbox, Ack, Redelivery
 

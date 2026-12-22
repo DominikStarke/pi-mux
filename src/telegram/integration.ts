@@ -1,5 +1,5 @@
 /**
- * pi-mux telegram — Integration in die pi-Session (Extension-Lebenszyklus).
+ * pi-mux telegram — integration into the pi session (extension lifecycle).
  *
  * A small, testable helper to start the poller (src/telegram/runtime.ts →
  * ensurePoller) from a pi session:
@@ -106,9 +106,9 @@ export type SessionStepsOpts = {
   getUsername?: () => Promise<string | null>;
   /** Global directory for registry/claims (default: globalLockDir). */
   globalDir?: string;
-  /** Gruppen-Onboarding-State (Tests injizieren). */
+  /** Group onboarding state (injected in tests). */
   groupStateImpl?: (cwd: string) => Promise<GroupOnboardingState> | GroupOnboardingState;
-  /** Reload-Health der Gruppen-Bindung (Tests injizieren). */
+  /** Reload health of the group binding (injected in tests). */
   healthImpl?: (cwd: string) => GroupHealth;
   notify?: (msg: string, type?: "info" | "warning" | "error") => void;
 };

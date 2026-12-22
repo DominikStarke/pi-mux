@@ -267,7 +267,7 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
 
   // Snapshots for the transactional rollback: claims, the RAW binding file
   // content (even for an invalid/old file),
-  // Start-State UND der Start-Token-Index-Eintrag.
+  // start state AND the start token index entry.
   const prevGroupClaim: ChatClaim | null = readRegistry(dir).chats?.[chat] ?? null;
   const legacy = readWorkspacePairing(cwd, space);
   const legacySuperseded = !!legacy && legacy.chatId !== chat;
@@ -343,10 +343,10 @@ export type EnsureGroupResult = {
 };
 
 /**
- * Start-Group-Link sicherstellen (reuse/pending/lock wie das private
+ * Make sure the start-group link exists (reuse/pending/lock like the private
  * auto pairing): a valid open token is reused, an open proposal is never
- * overwritten, expired tokens are recreated. The token hash
- * landet im Registry (Roh-Token bleibt lokal).
+ * overwritten, expired tokens are recreated. The token hash goes into the
+ * registry (the raw token stays local).
  */
 export async function ensureGroupStart(cwd: string, opts?: {
   token?: string;

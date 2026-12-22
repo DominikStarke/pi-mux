@@ -1,151 +1,163 @@
-# Spec: Telegram-Tools + Inbound-Bridge (MVP Phase 1)
+# Spec: Telegram tools + inbound bridge (MVP phase 1)
 
-> **Update (Workspace-Gruppen):** der Dauerbetrieb läuft nicht mehr als Poller
-> pro Workspace, sondern als **ein Shared Router pro Bot-Token** mit globaler
-> Registry und chat_id→Workspace-Routing. Gruppen-Bindung, Legacy-Policy und
-> Offset-Migration stehen in [spec-telegram-groups.md](spec-telegram-groups.md);
-> der private Pairing-Flow unten bleibt gültig (der Router disambiguiert
-> `/start <token>` über den globalen Hash-Index).
+> **Update (workspace groups):** normal operation is no longer a poller per
+> workspace but **one shared router per bot token** with a global registry and
+> chat_id→workspace routing. Group binding, legacy policy and offset migration are
+> documented in [spec-telegram-groups.md](spec-telegram-groups.md); the private
+> pairing flow below stays valid (the router disambiguates `/start <token>`
+> through the global hash index).
 
-Agents können dem User über einen Telegram-Bot schreiben (outbound) und
-empfangen seine Nachrichten (inbound via Polling), antworten mit Reply-Context,
-teilen Invite-Links bestehender Chats und koppeln neue private Chats per
-Deep-Link. Discord ist NICHT Teil dieses Umfangs.
+Agents can write to the user through a Telegram bot (outbound) and receive their
+messages (inbound via polling), reply with reply context, share invite links of
+existing chats and pair new private chats via a deep link. Discord is NOT part of
+this scope.
 
-## Architektur — zwei Ebenen, ein Lieferweg
+## Architecture — two layers, one delivery path
 
-- **Tool-Ebene** (`src/tools/telegram.ts`, Extension-Prozess): `telegram_send`
-  (bestehend, erweitert), `telegram_invite_link`, `telegram_pairing_start`,
-  `telegram_pairing_confirm`. Registrierung: ab `TELEGRAM_BOT_TOKEN` (graceful,
-  wie web_search). First-Chat-Fix: Pairing-Tools registrieren mit dem Token
-  allein; send/invite melden beim Call einen Konfigurationsfehler, wenn kein
-  Ziel-Chat konfiguriert ist (statt beim Registrieren komplett zu verschwinden).
-- **Poller-Ebene** (`src/telegram/runtime.ts` = Ownership/Start, `src/telegram/poller.ts` = Poll-Core, separater detached Prozess):
-  `getUpdates`-Longpoll, Offset-Persistenz, Allowlist/Pairing-Prüfung,
-  Lieferung per `POST /ingress/telegram` an den laufenden mux-Server.
-- **Server-Ebene** (`src/server.ts` + `src/telegram/ingress.ts`): Ingress-Route
-  gibt externe Nachrichten DIREKT in die bestehende Delivery-Pipeline
-  (resolveTarget mit Space- + Family-Filter, Offline → Outbox, Dedup via
-  deterministischer id `tg-<update_id>` + seen-ring beim Client).
+- **Tool layer** (`src/tools/telegram.ts`, extension process): `telegram_send`
+  (existing, extended), `telegram_invite_link`, `telegram_pairing_start`,
+  `telegram_pairing_confirm`. Registration: from `TELEGRAM_BOT_TOKEN` on
+  (graceful, like web_search). First-chat fix: the pairing tools register with the
+  token alone; send/invite report a configuration error at call time when no
+  target chat is configured (instead of disappearing at registration).
+- **Poller layer** (`src/telegram/runtime.ts` = ownership/start,
+  `src/telegram/poller.ts` = poll core, separate detached process):
+  `getUpdates` long polling, offset persistence, allowlist/pairing checks,
+  delivery via `POST /ingress/telegram` to the running mux server.
+- **Server layer** (`src/server.ts` + `src/telegram/ingress.ts`): the ingress
+  route feeds external messages DIRECTLY into the existing delivery pipeline
+  (resolveTarget with space + family filter, offline → outbox, dedup via the
+  deterministic id `tg-<update_id>` + the client seen ring).
 
-### Warum der Poller ein eigener Prozess ist (Ownership)
+### Why the poller is its own process (ownership)
 
-`ensureServer()` nutzt einen GLOBALEN Host/Port (Default 9417) und übernimmt
-einen bereits gesunden Server — der Server ist daher NICHT zuverlässig pro
-Workspace. Der Poller lebt deshalb eigenständig:
+`ensureServer()` uses a GLOBAL host/port (default 9417) and adopts an already
+healthy server — the server is therefore NOT reliably per workspace. The poller
+lives standalone:
 
-- **Lokaler Lock** `<cwd>/.mux/telegram-poller.lock` (atomar, O_EXCL): ein
-  Poller pro Workspace; konkurrierende Starter verlieren klar.
-- **Globaler Lock** `$HOME/.mux/telegram/<token-hash>.lock`: ein Poller pro
-  Bot-Token. Hält ein fremder lebender Poller (anderer Workspace), verweigert
-  der Start mit expliziter Diagnose — stilles Konkurren um getUpdates ist
-  ausgeschlossen. Cross-Machine-Kollision bleibt dokumentierte Limitation.
-- Der Child-Prozess übernimmt die Ownership per Handoff und prüft sie vor jedem
-  Refresh; Ownership-Verlust ⇒ Exit.
+- **Local lock** `<cwd>/.mux/telegram-poller.lock` (atomic, O_EXCL): one poller
+  per workspace; competing starters lose clearly. (Legacy mode only.)
+- **Global lock** `$HOME/.mux/telegram/<token-hash>.lock`: one consumer per bot
+  token. If a live foreign poller (another workspace) holds it, the start is
+  refused with an explicit diagnosis — silent competition around getUpdates is
+  excluded. Cross-machine collisions remain a documented limitation.
+- The child process takes over ownership by handoff and checks it before every
+  refresh; losing ownership ⇒ exit.
 
-`ensurePoller(cwd, opts)` ist exportiert, wird aber ERST bei zentraler
-index-Integration verdrahtet (Opt-in `TELEGRAM_POLL=1`).
+`ensurePoller(cwd, opts)` is exported but only wired in the central index
+integration (opt-in `TELEGRAM_POLL=1`).
 
 ## Config (secrets, ~/.pi/agent/mux.env)
 
 ```
-TELEGRAM_BOT_TOKEN=<bot token>          # Pflicht (Tools + Poller)
-TELEGRAM_CHAT_ID=<default chat id>      # optional — Default-Ziel (First-Chat-Fix)
-TELEGRAM_ALLOWED_CHATS=<id1,id2,...>    # optional, zusätzliche Chats
-TELEGRAM_ROUTE_TO=orchestrator          # Ingress-/Auto-Pairing-Ziel (Default orchestrator)
-TELEGRAM_POLL=1                         # Opt-in für den Poller
-TELEGRAM_AUTO_PAIR=0                    # Opt-out Workspace-Auto-Pairing (default an)
-TELEGRAM_POLL_INTERVAL_MS               # (reserviert)
+TELEGRAM_BOT_TOKEN=<bot token>          # required (tools + poller)
+TELEGRAM_CHAT_ID=<default chat id>      # optional — default target (first-chat fix)
+TELEGRAM_ALLOWED_CHATS=<id1,id2,...>    # optional, additional chats
+TELEGRAM_ROUTE_TO=orchestrator          # ingress/auto-pairing target (default orchestrator)
+TELEGRAM_POLL=1                         # opt-in for the poller
+TELEGRAM_AUTO_PAIR=0                    # opt-out of the workspace auto pairing (default on)
+TELEGRAM_POLL_INTERVAL_MS               # (reserved)
 ```
-Allowlist-Regel: nur EXPLIZIT konfigurierte IDs (Env + bestätigte Pairing-Chats
-in `.mux/telegram-allowlist.json`) — niemals automatisch der zuletzt aktive Chat.
+Allowlist rule: only EXPLICITLY configured ids (env + confirmed pairing chats in
+`.mux/telegram-allowlist.json`) — never automatically the most recently active
+chat.
 
-## Abläufe
+## Flows
 
-- **Inbound**: `getUpdates?offset=<nextOffset>`; Dedup-Guard
-  `update_id < nextOffset ⇒ skip`; abgedeckt: `message`, `edited_message`,
-  `channel_post`, `edited_channel_post`. Erlaubte Chats → Frame mit Kontexttext
-  (`[Telegram] chat … · message … · von … · Channel-Post`) + strukturierte
-  Metadaten (`telegram:{chat_id, message_id, sender, is_channel_post,
-  reply_to_message_id}`) ans Ingress. `nextOffset = uid+1` wird nur nach
-  erfolgreichem Ingress persistiert (Failure ⇒ Redelivery mit derselben id).
-- **Pairing** (enge Ausnahme VOR der Allowlist): `telegram_pairing_start`
-  erzeugt zufälliges kurzlebiges Token (TTL 10 min, `.mux/telegram-pairing.json`);
-  der Poller behandelt einen formal gültigen `/start <token>` mit gültigem
-  Entry für JEDEN Chat als Pairing — auch wenn der Chat schon allowlistet ist
-  (Bestätigung bleibt Pflicht: confirmPairing/Workspace-Bindung; confirmed
-  Chats werden nicht still umgepairt). Der Poller consumiert das Token ERST
-  nach erfolgreichem Ingress (Retry-sicher). Allowlistete Chats mit
-  ungültigem/fehlendem Token bleiben normale Nachrichten; unbekannte Chats
-  ohne gültiges Token werden verworfen. Confirm bleibt Pflicht:
-  `telegram_pairing_confirm(chat_id)`.
-- **Replies**: geteiltes Mapping `.mux/telegram-replies.json`,
-  Schlüssel `chat_id:message_id` (Telegram message_id ist nur pro Chat eindeutig;
-  kein Raten über globale IDs). `telegram_send` mit `reply_to_message_id`
-  erfordert eine explizite allowlistete `chat_id`.
-- **Invite-Links**: `telegram_invite_link` ruft `createChatInviteLink` für
-  bestehende Chats auf (Bot muss Admin mit Rechten sein) — nur auf Zuruf.
+- **Inbound**: `getUpdates?offset=<nextOffset>`; dedup guard
+  `update_id < nextOffset ⇒ skip`; covered: `message`, `edited_message`,
+  `channel_post`, `edited_channel_post`. Allowed chats → a frame with context
+  text (`[Telegram] chat … · message … · from … · channel post`) + structured
+  metadata (`telegram:{chat_id, message_id, sender, is_channel_post,
+  reply_to_message_id}`) to ingress. `nextOffset = uid+1` is persisted only after
+  a successful ingress (failure ⇒ redelivery with the same id).
+- **Pairing** (narrow exception BEFORE the allowlist): `telegram_pairing_start`
+  creates a random short-lived token (TTL 10 min, `.mux/telegram-pairing.json`);
+  the poller treats a formally valid `/start <token>` with a valid entry as
+  pairing for EVERY chat — even when the chat is already allowlisted
+  (confirmation stays mandatory: confirmPairing/workspace binding; confirmed
+  chats are not silently re-paired). The poller consumes the token only AFTER a
+  successful ingress (retry-safe). Allowlisted chats with an invalid/missing token
+  stay normal messages; unknown chats without a valid token are dropped.
+  Confirmation stays mandatory: `telegram_pairing_confirm(chat_id)`.
+- **Replies**: shared mapping `.mux/telegram-replies.json`, key
+  `chat_id:message_id` (a Telegram message_id is only unique per chat; no guessing
+  about global ids). `telegram_send` with `reply_to_message_id` requires an
+  explicit allowlisted `chat_id` (a group binding makes the target unambiguous).
+- **Invite links**: `telegram_invite_link` calls `createChatInviteLink` for
+  existing chats (the bot must be admin with the right permissions) — on demand
+  only.
 
 ## Security
 
-- Token/Pairing-Token werden in KEINEM Log/Return-String ausgegeben
-  (`redactSecret`, getestet für Send-/Poller-/Invite-Pfade).
-- Family-Filter gilt für externe Nachrichten (Ziel mit `parent` ⇒ 403, nie still);
-  Ingress ist loopback-only und validiert die Payload (400 bei fehlenden Feldern).
-- Externe Inhalte bleiben als externe Nachrichten erkennbar (`from: "telegram"`).
+- The token/pairing token is never printed in a log/return string
+  (`redactSecret`, tested for the send/poller/invite paths).
+- The family filter applies to external messages (target with `parent` ⇒ 403,
+  never silent); ingress is loopback-only and validates the payload (400 on
+  missing fields).
+- External content stays recognisable as external messages (`from: "telegram"`).
 
-## Workspace-Auto-Pairing
+## Workspace auto pairing
 
-Nach erfolgreichem Poller-Start (`runTelegramSessionSteps` in
-`telegram/integration.ts`, Reihenfolge Server → Poller → Auto-Pairing) zeigt
-das elternlose `TELEGRAM_ROUTE_TO`-Ziel (Default orchestrator) eine aufklappbare
-**Chat-Nachricht** (`telegram/chat.ts`, eigener Renderer; KEIN Widget — pi-1.10
-schneidet Widget-Arrays bei 10 Zeilen ab, Renderer werden nicht gesliced):
+After a successful poller start (`runTelegramSessionSteps` in
+`telegram/integration.ts`, order server → poller → auto pairing) the parent-less
+`TELEGRAM_ROUTE_TO` target (default orchestrator) shows an expandable
+**chat message** (`telegram/chat.ts`, own renderer; NO widget — pi 1.10 cuts
+widget arrays at 10 lines, renderers are not sliced):
 
-- collapsed: Pairing-Link + aufgelöster Tastaturhinweis aus der globalen
-  `app.tools.expand`-Bindung (Default **Ctrl+O**, User-Keybindings werden via
-  `opts.keyHint` respektiert — Expandieren ist Tastendruck, kein Klick/Enter);
-  expanded: voller Pairing-Link + QR + Ablauf ohne 10-Zeilen-Limit im
-  Chat-Verlauf.
-- Modell-Content ist ein kurzer tokenfreier Hinweis; Link/QR/Token stehen nur in
-  den Renderer-Details/UI (gehen nicht in den LLM-Kontext); Versand mit
-  `triggerTurn:false` (startet keinen Turn).
-- `telegram/autopair.ts`: gültiger offener Token wird wiederverwendet; pending
-  Proposal wird nie überschrieben; expired darf neu erzeugt werden; eine
-  kurzlebige Workspace-Lock (O_EXCL) verhindert konkurrierende Links.
-- Bestätigung (`telegram_pairing_confirm`) schreibt den Workspace-Status
-  `.mux/telegram-workspace.json` (space/chatId/confirmedAt) ADDITIV (Allowlist/
-  manuelle Chats bleiben unangetastet). pending/confirm erzeugen keine doppelte
-  QR-Nachricht. `TELEGRAM_CHAT_ID` allein zählt NICHT als Pairing.
-- Anzeige bei JEDEM session_start: `/reload` UND `/new` zeigen die Nachricht
-  bewusst erneut (keine Dedup-Bedingung); genau eine Nachricht pro Start
+- collapsed: pairing link + the resolved key hint from the global
+  `app.tools.expand` binding (default **Ctrl+O**, user keybindings respected via
+  `opts.keyHint` — expanding is a keypress, not a click/enter);
+  expanded: the full pairing link + QR + expiry without a 10-line limit in the
+  chat history.
+- The model content is a short token-free hint; link/QR/token live only in the
+  renderer details/UI (they never reach the LLM context); sent with
+  `triggerTurn:false` (starts no turn).
+- `telegram/autopair.ts`: a valid open token is reused; a pending proposal is
+  never overwritten; expired tokens may be recreated; a short-lived workspace lock
+  (O_EXCL) prevents competing links.
+- Confirmation (`telegram_pairing_confirm`) writes the workspace state
+  `.mux/telegram-workspace.json` (space/chatId/confirmedAt) ADDITIVELY (allowlist/
+  manual chats stay untouched). Pending/confirm produce no duplicate QR message.
+  `TELEGRAM_CHAT_ID` alone does NOT count as a pairing.
+- Displayed on EVERY session start: `/reload` AND `/new` deliberately show the
+  message again (no dedup condition); exactly one message per start
   (`triggerTurn:false`).
-- Bedingungen: `TELEGRAM_POLL=1`, `TELEGRAM_AUTO_PAIR≠0`, Ziel-Name passt,
-  kein parent, kein bestätigter Workspace-Chat. Fehler kippen session_start nie
-  (Warning, Token redigiert). Manuelles `telegram_pairing_start` bleibt für
-  Zusatz-Chats nutzbar (unverändert).
-- Kein Widget-Listener mehr: der Poller ist ein eigener Prozess und kann den
-  pi-Prozess nicht direkt informieren — der Confirm-Pfad läuft ohne Listener
-  über den Pairing-Flow selbst. Das alte truncated Widget wird bei jedem Start
-  über `clearTelegramWidget` gecleart (kein Leak/stale Widget).
+- Conditions: `TELEGRAM_POLL=1`, `TELEGRAM_AUTO_PAIR≠0`, the target name matches,
+  no parent, no confirmed workspace chat. Errors never fail session_start
+  (warning, token redacted). The manual `telegram_pairing_start` remains usable
+  for additional chats (unchanged).
+- No widget listener anymore: the poller is its own process and cannot inform the
+  pi process directly — the confirm path runs without a listener through the
+  pairing flow itself. The old truncated widget is cleared on every start via
+  `clearTelegramWidget` (no leak/stale widget).
 
-## Ownership / Dateien
+## Ownership / files
 
-- `src/telegram/shared.ts` — pure Helpers (Allowlist/Replies/Pairing/Redaction/Frame-Text/Workspace-Status/Change-Registry), geteilt von Tool + Poller.
-- `src/telegram/api.ts` — tgApi/getMe (eine Implementierung, geteilt).
-- `src/telegram/lock.ts` — Lock-Primitiv (O_EXCL, Ownership-Refresh).
-- `src/telegram/poller.ts` — Poll-Core (`pollTelegramUpdates`, offset-Semantik, Ingress-POST), bewusst klein.
-- `src/telegram/runtime.ts` — `ensurePoller`, Lock-Ownership/Handoff, Standalone-start (`node src/telegram/runtime.ts`).
-- `src/telegram/autopair.ts` — Workspace-Auto-Pairing (Token-Reuse/Pending/Expiry, Workspace-Lock, Widget-State für Chat-Message-Build).
-- `src/telegram/chat.ts` — Auto-Pairing als aufklappbare Chat-Nachricht (Renderer-Daten, Anzeige bei jedem session_start, triggerTurn:false).
-- `src/telegram/ingress.ts` — Ingress-Handler-Factory (DI: conns/resolveTarget/…).
-- `src/telegram/integration.ts` — `startTelegramPoller` + `runTelegramSessionSteps` (Server→Poller→Auto-Pairing; State zurückgegeben, kein Widget/Listener).
-- `src/server.ts` — nur Route + Wiring der Ingress-Factory.
-- `src/tools/telegram.ts` — Tools (Gate: Token allein; send/invite mit Konfigurationsfehler beim Call).
-- Tests: `test/test-telegram.mjs` (core), `test/test-telegram-tools.mjs` (tools), `test/test-telegram-autopair.mjs` (auto-pairing).
+- `src/telegram/shared.ts` — pure helpers (allowlist/replies/pairing/redaction/
+  frame text/workspace state/change registry), shared by tool + poller.
+- `src/telegram/api.ts` — tgApi/getMe (one implementation, shared).
+- `src/telegram/lock.ts` — lock primitive (O_EXCL, ownership refresh).
+- `src/telegram/poller.ts` — poll core (`pollTelegramUpdates`, offset semantics,
+  ingress POST), deliberately small.
+- `src/telegram/runtime.ts` — `ensurePoller`, lock ownership/handoff, standalone
+  start (`node src/telegram/runtime.ts`).
+- `src/telegram/autopair.ts` — workspace auto pairing (token reuse/pending/
+  expiry, workspace lock, widget state for the chat message build).
+- `src/telegram/chat.ts` — auto pairing as an expandable chat message (renderer
+  data, display on every session start, triggerTurn:false).
+- `src/telegram/ingress.ts` — ingress handler factory (DI: conns/resolveTarget/…).
+- `src/telegram/integration.ts` — `startTelegramPoller` +
+  `runTelegramSessionSteps` (server→poller→auto pairing; state returned, no
+  widget/listener).
+- `src/server.ts` — only the route + wiring of the ingress factory.
+- `src/tools/telegram.ts` — tools (gate: token alone; send/invite with a
+  configuration error at call time).
+- Tests: `test/test-telegram.mjs` (core), `test/test-telegram-tools.mjs` (tools),
+  `test/test-telegram-autopair.mjs` (auto pairing).
 
-## Bekannte Limitationen
+## Known limitations
 
-- Polling-only (getUpdates/Webhook sind mutually exclusive); Webhook später.
-- Ein Poller pro Token auf einer Maschine; Cross-Machine nicht abgesichert.
-- Tools registrieren bei Extension-Load — neue Tools erfordern pi-Neustart.
+- Polling only (getUpdates/webhooks are mutually exclusive); webhooks later.
+- One consumer per token on a machine; cross-machine is not covered.
+- Tools register at extension load — new tools require a pi restart.

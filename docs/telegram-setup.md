@@ -1,9 +1,9 @@
 # Setting up the Telegram bot
 
-pi-mux kann dir über einen Telegram-Bot schreiben und deine Nachrichten empfangen
-(Polling), antworten (Reply-Context), Invite-Links bestehender Chats teilen und
-neue private Chats per Deep-Link koppeln. One-time setup, dann Tools pro Agent
-freischalten.
+pi-mux can write to you through a Telegram bot and receive your messages
+(polling), reply (reply context), share invite links of existing chats and pair
+new private chats via a deep link. One-time setup, then enable the tools per
+agent.
 
 ## 1. Create the bot (@BotFather)
 1. Open **@BotFather** in Telegram (the official bot manager).
@@ -82,7 +82,7 @@ like the mux server and is not stopped when a session ends.
 
 ## Inbound replies & pairing
 - Incoming messages arrive at the routed agent (default `orchestrator`) as
-  `[Telegram] chat … · message … · von …` with structured metadata; the agent
+  `[Telegram] chat … · message … · from …` with structured metadata; the agent
   replies with `telegram_send` (optionally `chat_id` + `reply_to_message_id`;
   `reply_to_message_id` requires an explicit allowlisted `chat_id` — message ids
   are only unique per chat).
@@ -157,47 +157,47 @@ call time when no target chat is configured, instead of silently not registering
 Ask the agent to send a Telegram message, or check the bot delivered it. The
 tool reports `{ok, message_id}` in its result details on success.
 
-## Workspace-Gruppe (empfohlen)
+## Workspace group (recommended)
 
-Statt des globalen privaten Chats bindet jeder Workspace eine **eigene private
-Gruppe**. Der Bot wird von allen Workspaces geteilt; ein **einziger** Router
-pollt und verteilt pro `chat_id` an den richtigen Workspace
+Instead of the global private chat, every workspace binds its **own private
+group**. The bot is shared by all workspaces; a **single** router polls and
+routes per `chat_id` to the right workspace
 ([spec-telegram-groups.md](spec-telegram-groups.md)).
 
-1. Private Gruppe anlegen und den Bot als **Mitglied** hinzufügen — Admin-Rechte
-   sind nicht erforderlich. Damit der Bot alle Nachrichten sieht, muss die
-   Gruppen-**Privacy-Mode** deaktiviert sein (alternativ Bot als Admin); das ist
-   separate Gruppen-Konfiguration, kein Teil der Bestätigung.
-2. Pi-Session mit `TELEGRAM_POLL=1` starten (`/new` oder `/reload`): die Session
-   zeigt Link **und QR** (`https://t.me/<bot>?startgroup=<token>&admin=…`, 10 min
-   gültig, einmalig benutzbar).
-3. Link öffnen/QR scannen → **Gruppe auswählen** → in der Gruppe entsteht
-   `/start@<bot> <token>` (kein `/startgroup@…`-Befehl).
-4. In der Session bestätigen: `telegram_group_confirm("<chat_id>")` — geprüft
-   werden Proposal, Chat-ID, Workspace-Space und die Bot-**Mitgliedschaft**
-   (jeder Status außer left/kicked; Admin-Rechte nicht erforderlich).
-5. Danach: Nachrichten und Replies nur in dieser Gruppe. Die bisherige globale
-   Chat-Bindung dieses Workspaces ist deaktiviert (inbound und outbound);
-   `TELEGRAM_CHAT_ID` wird ignoriert, ein fehlgeschlagener Gruppen-Versand fällt
-   **nicht** auf den globalen Chat zurück.
-6. Bei jedem `/new`/`/reload` wird die Bindung geprüft (Router lebt, Bot noch
-   Mitglied, Claim gültig) — Fehler erscheinen als Warnung.
+1. Create the private group and add the bot as a **member** — admin rights are
+   not required. For the bot to see every message the group's **privacy mode**
+   must be off (or the bot as admin); that is separate group configuration, not
+   part of the confirmation.
+2. Start the pi session with `TELEGRAM_POLL=1` (`/new` or `/reload`): the session
+   shows the link **and QR** (`https://t.me/<bot>?startgroup=<token>&admin=…`,
+   valid 10 min, single use).
+3. Open the link / scan the QR → **pick the group** → in the group this appears:
+   `/start@<bot> <token>` (there is no `/startgroup@…` command).
+4. Confirm in the session: `telegram_group_confirm("<chat_id>")` — checked are
+   the proposal, the chat id, the workspace space and the bot **membership**
+   (every status except left/kicked; admin rights not required).
+5. After that: messages and replies only in this group. The previous global chat
+   binding of this workspace is disabled (inbound and outbound);
+   `TELEGRAM_CHAT_ID` is ignored and a failed group send does **not** fall back to
+   the global chat.
+6. On every `/new`/`/reload` the binding is checked (router alive, bot still a
+   member, claim valid) — problems appear as warnings.
 
-**Gruppe wieder lösen (Offboarding):** `telegram_group_unbind` hebt die Bindung
-dieses Workspaces auf. Der Chat-Claim wird dabei **deaktiviert** (nicht gelöscht)
-und zusätzlich als Tombstone in `.mux/telegram-disabled-chats.json` festgehalten,
-damit kein anderer Workspace den Chat übernimmt; die alte globale Chat-Bindung
-bleibt deaktiviert (kein stiller Fallback). Der Workspace ist danach wieder im
-Onboarding-Zustand — `/new`/`/reload` zeigen den Start-Group-Link erneut. Eine
-Tombstone-Sperre hebt nur manuell auf (Eintrag aus der Datei entfernen).
+**Unbind the group (offboarding):** `telegram_group_unbind` removes this
+workspace's binding. The chat claim is **disabled** (not deleted) and additionally
+recorded as a tombstone in `.mux/telegram-disabled-chats.json` so no other
+workspace takes the chat over; the old global chat binding stays disabled (no
+silent fallback). The workspace is back in the onboarding state afterwards —
+`/new`/`/reload` show the start-group link again. A tombstone lock is cleared only
+manually (remove the entry from the file).
 
-**Rollback auf den privaten Chat-Flow:** `TELEGRAM_GROUP_MODE=0` — dann läuft
-das private Auto-Pairing wie bisher und das Gruppen-Onboarding entfällt.
+**Rollback to the private chat flow:** `TELEGRAM_GROUP_MODE=0` — then the private
+auto pairing runs as before and the group onboarding is skipped.
 
-**Migration:** läuft noch ein alter Workspace-Poller, verweigert der Router den
-Start mit Diagnose — die Pi-Sessions mit `TELEGRAM_POLL=1` neu starten. Der
-Start-Offset wird vom alten Poller exakt übernommen (M1); ohne aktiven Poller
-ist die Migration **fail-closed** und braucht eine explizite Entscheidung:
-`TELEGRAM_OFFSET_MIGRATION=skip-backlog` (Backlog verwerfen) oder `=replay`
-(Offset 0 — Duplikate fängt der bestehende Dedup). Alte lokale Offset-Dateien
-bleiben liegen (Rollback über `MUX_TG_MODE=legacy-poller`).
+**Migration:** if an old workspace poller is still running, the router refuses the
+start with a diagnosis — restart the pi sessions with `TELEGRAM_POLL=1`. The start
+offset is taken over exactly from the old poller (M1); without an active poller the
+migration is **fail-closed** and needs an explicit decision:
+`TELEGRAM_OFFSET_MIGRATION=skip-backlog` (drop the backlog) or `=replay`
+(offset 0 — the existing dedup catches duplicates). Old local offset files stay
+in place (rollback via `MUX_TG_MODE=legacy-poller`).

@@ -25,8 +25,8 @@ import { acquireLock, releaseLockIfOwner, type LockData } from "./lock.ts";
 export const REGISTRY_VERSION = 1;
 /** TTL for token index entries (fallback when the entry has no expiry). */
 export const TOKEN_INDEX_TTL_MS = 15 * 60 * 1000;
-/** Expliziter Migrationsmodus „Backlog verwerfen": der Router holt die
- *  current updates but advances the offset WITHOUT delivering anything. */
+/** Explicit migration mode "drop the backlog": the router fetches the current
+ *  updates but advances the offset WITHOUT delivering anything. */
 export const OFFSET_SKIP_BACKLOG = -1;
 
 export type WorkspaceEntry = {
@@ -132,7 +132,7 @@ function pruneExpired(reg: Registry, now: number): void {
   }
 }
 
-/** Read-Modify-Write unter Registry-Lock (serialisiert mehrere Workspaces).
+/** Read-modify-write under the registry lock (serialises several workspaces).
  *  lock not acquired ⇒ best effort without a write (ok:false). */
 export function mutateRegistry<T>(dir: string, fn: (reg: Registry) => T): { ok: boolean; value?: T; reg: Registry } {
   const lock = acquireLock(registryLockFile(dir), { pid: process.pid, ts: Date.now(), role: "starter" } as LockData, undefined);
@@ -386,8 +386,8 @@ export type OffsetDecision =
  */
 export function decideStartOffset(opts: { legacyCwd?: string | null; dir?: string; workspaces?: WorkspaceEntry[] } = {}): OffsetDecision {
   const dir = opts.dir ?? defaultRegistryDir();
-  // Ein vorhandener zentraler Offset hat VORRANG: die Migrationsentscheidung gilt
-  // initial only — otherwise e.g. skip-backlog would drop the backlog again on
+  // An existing central offset takes precedence: the migration decision applies
+  // initially only — otherwise e.g. skip-backlog would drop the backlog again on
   // every restart.
   const central = readCentralOffset(dir);
   if (central !== null) return { ok: true, offset: central, source: "central" };

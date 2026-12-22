@@ -221,9 +221,9 @@ export function confirmPairing(cwd: string, chatId: unknown, space?: string): { 
   return { ok: true };
 }
 
-// ─── Workspace-Pairing-Status (.mux/telegram-workspace.json) ────────────────
-// Additiv: schreibt NUR diesen Status; die Allowlist (inkl. manuell gepaarter
-// Chats) stays untouched. TELEGRAM_CHAT_ID alone does NOT count as a workspace
+// ─── Workspace pairing state (.mux/telegram-workspace.json) ──────────────────
+// Additive: writes ONLY this state; the allowlist (including manually paired
+// chats) stays untouched. TELEGRAM_CHAT_ID alone does NOT count as a workspace
 // pairing — only a successful confirmation writes this state.
 
 export type WorkspacePairing = { space: string; chatId: string; confirmedAt: string };

@@ -116,10 +116,10 @@ export function ensurePoller(cwd: string, opts?: {
   const resolved = path.resolve(cwd);
   const space = opts?.space ?? computeSpaceId(resolved);
   if (!token) return { ok: false, error: "TELEGRAM_BOT_TOKEN fehlt" };
-  if (process.env.TELEGRAM_POLL !== "1") return { ok: false, error: "TELEGRAM_POLL!=1 (explizites Opt-in fehlt)" };
+  if (process.env.TELEGRAM_POLL !== "1") return { ok: false, error: "TELEGRAM_POLL!=1 (explicit opt-in missing)" };
 
-  // Registry/Offset/State liegen PRO TOKEN (Review B7) — der globale Lock bleibt
-  // per token in `lockDir` (the base!) and travels UNCHANGED to the child as
+  // Registry/offset/state live PER TOKEN — the global lock stays per token in
+  // `lockDir` (the base!) and travels UNCHANGED to the child as
   // MUX_TELEGRAM_LOCK_DIR; the registry dir is a separate field
   // (MUX_TELEGRAM_ROUTER_DIR). Otherwise the parent locks `<base>/<hash>.lock`
   // and the child `<base>/<hash>/<hash>.lock` ⇒ two consumers after the starter
@@ -251,7 +251,7 @@ export function routerStartupDecision(opts: {
   legacyCwd?: string | null;
   migrationMode?: string | null;
 } = {}): ReturnType<typeof decideStartOffset> {
-  // Registry-Dir (pro Token) — NICHT die Lock-Basis.
+  // Registry dir (per token) — NOT the lock base.
   const dir = opts.dir ?? routerDirForToken(process.env.TELEGRAM_BOT_TOKEN, String(process.env.MUX_TELEGRAM_LOCK_DIR ?? "").trim() || defaultLockDir());
   const mode = String(opts.migrationMode ?? "").trim();
   // Migrate only INITIALLY: an existing central offset takes precedence and the

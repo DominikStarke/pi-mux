@@ -51,8 +51,8 @@ export function acquireLock(file: string, data: LockData, alive?: (p: number) =>
     if (holder && !isStale(holder, isAlive)) {
       return { acquired: false, holder, reason: `lock held by pid ${holder.pid}` };
     }
-    // stale (Pid tot) → einmaliger Takeover; Rate-Konflikt: der andere gewinnt.
-    try { fs.unlinkSync(file); } catch { /* zwischenzeitlich neu erzeugt */ }
+    // stale (pid dead) → one takeover; on a race the other starter wins.
+    try { fs.unlinkSync(file); } catch { /* recreated in the meantime */ }
     try {
       write();
       return { acquired: true };
