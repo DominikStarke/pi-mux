@@ -82,7 +82,11 @@ bleibt in der Workspace-Datei.
    wird abgelehnt, `TELEGRAM_CHAT_ID` wird ignoriert.
 2. sonst explizite `chat_id`: Registry-Claim-Prüfung (fremder Owner, ambivalent
    oder deaktiviert ⇒ deny) + Allowlist wie bisher.
-3. sonst (nur ohne Bindung) `TELEGRAM_CHAT_ID` — ebenfalls Claim-geprüft.
+3. sonst (nur ohne Bindung) `TELEGRAM_CHAT_ID` — im Group-Mode **fail-closed**,
+   wenn kein Workspace den Chat geclaimt hat (sonst könnte ein Nicht-Owner über
+   die Env weiter in den geteilten globalen Chat senden); explizit allowlistete
+   Chats bleiben über die Allowlist-Regel unterscheidbar. Rollback
+   `TELEGRAM_GROUP_MODE=0` stellt das alte Verhalten her.
 
 Damit kann ein Nicht-Owner auch über die Env nicht mehr in einen geteilten
 globalen Chat senden (bzw. dorthin einladen).
@@ -120,6 +124,15 @@ Group-Mode ist **Default**: das private Auto-Pairing wird unterdrückt (kein
 duales Onboarding). Rollback auf den privaten Flow: `TELEGRAM_GROUP_MODE=0`
 (dann läuft das private Auto-Pairing wie bisher und es gibt kein
 Gruppen-Onboarding).
+
+## Confirm ist transaktional
+
+`confirmGroupBinding` setzt den Claim zuerst (Kollision ⇒ keine Artefakte) und
+rollt bei JEDEM späteren Fehlschlag (Schreibfehler, `disableChat`, Token-Index)
+alles zurück: Gruppen-Claim, Bindungs-Datei, Start-State (bleibt pending) und
+Legacy-Claim. `syncWorkspaceClaims` meldet Registry-Fehler zusätzlich als
+Rückgabewert (`error`), den `ensurePoller` ausgewertet hat — ein nicht
+gespiegelter Claim startet den Router nicht.
 
 ## Reload-Health
 

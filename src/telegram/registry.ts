@@ -208,20 +208,42 @@ export function claimChat(cwd: string, info: { space: string; chatId: string; ki
   } catch { return { ok: false }; }
 }
 
-/** Legacy-Claim eines Workspaces deaktivieren (nach Gruppen-Confirm): der
- *  globale Chat wird inbound NICHT mehr beliefert. Nur für eigene spaces. */
-export function disableChat(space: string, chatId: string, reason = "superseded-by-group", dir = defaultRegistryDir()): boolean {
+/**
+ * Claim gezielt setzen/restriieren (Rollback-Baustein für confirmGroupBinding):
+ * `null` ⇒ Claim entfernen, Objekt ⇒ wiederherstellen.
+ */
+export function restoreChatClaim(chatId: string, claim: ChatClaim | null, dir = defaultRegistryDir()): boolean {
   const chat = String(chatId ?? "").trim();
   if (!chat) return false;
   try {
-    const res = mutateRegistry(dir, (reg) => {
-      const existing = reg.chats[chat];
-      if (!existing || existing.space !== space) return false;
-      reg.chats[chat] = { ...existing, disabled: true, disabledReason: reason, updatedAt: new Date().toISOString() };
+    return mutateRegistry(dir, (reg) => {
+      if (claim === null) delete reg.chats[chat];
+      else reg.chats[chat] = claim;
       return true;
-    });
-    return res.value === true;
+    }).value === true;
   } catch { return false; }
+}
+
+/** Legacy-Claim eines Workspaces deaktivieren (nach Gruppen-Confirm): der
+ *  globale Chat wird inbound NICHT mehr beliefert. Nur für eigene spaces. */
+/** Ergebnis-Detail: "disabled" (getroffen), "absent" (kein Claim), "failed". */
+export function disableChatResult(space: string, chatId: string, reason = "superseded-by-group", dir = defaultRegistryDir()): "disabled" | "absent" | "failed" {
+  const chat = String(chatId ?? "").trim();
+  if (!chat) return "failed";
+  try {
+    return mutateRegistry(dir, (reg) => {
+      const existing = reg.chats[chat];
+      if (!existing) return "absent";
+      if (existing.space !== space) return "failed";
+      reg.chats[chat] = { ...existing, disabled: true, disabledReason: reason, updatedAt: new Date().toISOString() };
+      return "disabled";
+    }).value ?? "failed";
+  } catch { return "failed"; }
+}
+
+/** Legacy-Claim eines Workspaces deaktivieren (boolean-Ansicht von disableChatResult). */
+export function disableChat(space: string, chatId: string, reason = "superseded-by-group", dir = defaultRegistryDir()): boolean {
+  return disableChatResult(space, chatId, reason, dir) === "disabled";
 }
 
 export type ChatResolution =

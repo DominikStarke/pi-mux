@@ -107,8 +107,14 @@ export function ensurePoller(cwd: string, opts?: {
   if (register(resolved, { space, routeTo, tokenHash: tokenHash(token), pid: process.pid }, regDir) !== true) {
     return { ok: false, error: `Registry-Registrierung fehlgeschlagen (${regDir}) — Router nicht gestartet` };
   }
+  // Review-Punkt 4: der Rückgabewert wird AUSGEWERTET (Fehler als Wert UND als
+  // Exception), nicht nur ein try/catch — ein nicht gespiegelter Claim würde
+  // sonst unbemerkt zu default-deny-Routing führen.
   try {
-    claimSync(resolved, { dir: regDir, space });
+    const sync = claimSync(resolved, { dir: regDir, space }) as { error?: string } | undefined;
+    if (sync && typeof sync === "object" && sync.error) {
+      return { ok: false, error: `Claim-Spiegelung fehlgeschlagen: ${sync.error}` };
+    }
   } catch (e: any) {
     return { ok: false, error: `Claim-Spiegelung fehlgeschlagen: ${String(e?.message ?? e)}` };
   }

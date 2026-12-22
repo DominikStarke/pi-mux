@@ -340,7 +340,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const res = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG", pidAlive: () => false, registerImpl: () => false, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
   check("REG-ERR: Registrierungsfehler → kein Start, klare Meldung", res.ok === false && /Registry-Registrierung/.test(res.error ?? ""), res.error);
   const res2 = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG2", pidAlive: () => false, claimSyncImpl: () => { throw new Error("claims kaputt"); }, spawnImpl: () => { throw new Error("x"); } });
-  check("REG-ERR: Claim-Spiegelungsfehler → kein Start", res2.ok === false && /Claim-Spiegelung/.test(res2.error ?? ""));
+  check("REG-ERR: Claim-Spiegelungsfehler (Exception) → kein Start", res2.ok === false && /Claim-Spiegelung/.test(res2.error ?? ""));
+  const res3 = ensurePoller(mkCwd(), { lockDir, token: "TOKEN-REG3", pidAlive: () => false, claimSyncImpl: () => ({ error: "group claim failed for -700" }), spawnImpl: () => { throw new Error("x"); } });
+  check("REG-ERR: Claim-Spiegelung liefert Fehler als WERT → kein Start", res3.ok === false && /group claim failed/.test(res3.error ?? ""), res3.error);
 
   // Child bekommt das Token-Dir explizit + Log liegt dort.
   const cwd3 = mkCwd();

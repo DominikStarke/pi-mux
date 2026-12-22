@@ -24,6 +24,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
   const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
   const T = "TOOLTESTTOKEN";
+  process.env.TELEGRAM_GROUP_MODE = "0"; // Bestands-Block testet den Legacy-Modus
   const saved = { tok: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, all: process.env.TELEGRAM_ALLOWED_CHATS };
   process.env.TELEGRAM_BOT_TOKEN = T;
   process.env.TELEGRAM_CHAT_ID = "-100";
@@ -194,6 +195,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
   const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
   const T = "GROUPTOOLTOKEN";
+  process.env.TELEGRAM_GROUP_MODE = "0"; // Outbound-Auflösung, nicht Group-Mode
   // Registry-/Lock-Verzeichnis isolieren (nie das echte ~/.mux/telegram anfassen).
   const saved = { tok: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, all: process.env.TELEGRAM_ALLOWED_CHATS, gdir: process.env.MUX_TELEGRAM_LOCK_DIR };
   process.env.MUX_TELEGRAM_LOCK_DIR = mkCwd();
@@ -263,6 +265,19 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   check("GROUP: reply_to mit Bindung → Send an die Gruppe", rep.details?.ok === true && sends[0]?.chat_id === "-700" && sends[0]?.reply_to_message_id === 4242, JSON.stringify(sends));
   const repBad = await pi.tools.telegram_send.execute("g9", { text: "x", reply_to_message_id: "999999" });
   check("GROUP: reply_to unbekannt → Fehler (chat-scope)", repBad.details?.ok !== true && /unknown reply_to_message_id/.test(repBad.content[0].text));
+
+  // Review-Punkt 3: Group-Mode (Default) ⇒ Legacy-Default ohne Claim ist deny.
+  // Eigener Workspace OHNE Gruppen-Bindung und OHNE Claims.
+  const fcCwd = mkCwd(); const prevFcCwd = process.cwd(); process.chdir(fcCwd);
+  const gdirX = (await import("../src/telegram/registry.ts")).routerDirForToken("GROUPTOOLTOKEN", mkCwd());
+  process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdirX);
+  process.env.TELEGRAM_GROUP_MODE = "1";
+  const fc = await pi.tools.telegram_send.execute("g10", { text: "legacy ohne Claim" });
+  check("CLAIM-OUT: Group-Mode + ungeclaimter Legacy-Default → fail-closed deny", fc.details?.ok !== true && /not claimed by any workspace/.test(fc.content[0].text), fc.content[0].text);
+  const fcInv = await pi.tools.telegram_invite_link.execute("g11", {});
+  check("CLAIM-OUT: Invite gegen ungeclaimten Legacy-Default → deny", fcInv.details?.ok !== true && /not claimed by any workspace/.test(fcInv.content[0].text));
+  process.env.TELEGRAM_GROUP_MODE = "0";
+  process.chdir(prevFcCwd);
 
   globalThis.fetch = realFetch;
   process.chdir(prevCwd);

@@ -32,7 +32,8 @@ import { acquireLock, releaseLockIfOwner } from "./lock.ts";
 import { readWorkspacePairing } from "./shared.ts";
 import { timingSafeEqual } from "node:crypto";
 import {
-  claimChat, disableChat, registerStartToken, removeStartToken, defaultRegistryDir, tokenIndexHash,
+  claimChat, disableChatResult, registerStartToken, removeStartToken, restoreChatClaim, readRegistry, defaultRegistryDir, tokenIndexHash,
+  type ChatClaim,
 } from "./registry.ts";
 
 export const GROUP_START_TTL_MS = 10 * 60 * 1000;
@@ -156,6 +157,10 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   adminCheck?: (token: string, chatId: string) => Promise<{ ok: boolean; admin: boolean; error?: string }>;
   space?: string;
   dir?: string;
+  /** Test-Seams (Review): Schreibfehler injizieren + Registry-Nebeneffekte. */
+  onWrite?: (file: string) => void;
+  disableChatImpl?: (space: string, chatId: string, reason: string, dir: string) => "disabled" | "absent" | "failed";
+  removeStartTokenImpl?: (token: string, dir: string) => boolean;
 } = {}): Promise<ConfirmResult> {
   const chat = validId(chatId);
   const dir = opts.dir ?? defaultRegistryDir();
@@ -165,6 +170,8 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   if (!doc || doc.pending !== true || String(doc.chatId ?? "") !== chat) {
     return { ok: false, error: "no pending group proposal for this chat" };
   }
+  const bindingFile = groupBindingFile(cwd);
+  const startFile = groupStartFile(cwd);
   if (readGroupBinding(cwd, space)) return { ok: false, error: "group already confirmed for this workspace" };
   // Admin-/Rechteprüfung ist PFlicht: ohne Bot-Token kann sie nicht laufen ⇒
   // fail-closed (kein Bestätigen auf Verdacht).
@@ -175,6 +182,25 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   if (!admin.ok) return { ok: false, error: `cannot verify bot rights: ${admin.error}` };
   if (!admin.admin) return { ok: false, error: "bot is not admin/creator in that chat — add it as admin first" };
 
+  // Snapshots für den transaktionalen Rollback (Review-Punkt 2).
+  const prevGroupClaim: ChatClaim | null = readRegistry(dir).chats?.[chat] ?? null;
+  const legacy = readWorkspacePairing(cwd, space);
+  const legacySuperseded = !!legacy && legacy.chatId !== chat;
+  const prevLegacyClaim: ChatClaim | null = legacySuperseded ? (readRegistry(dir).chats?.[legacy!.chatId] ?? null) : null;
+  const hadBindingFile = fs.existsSync(bindingFile);
+
+  const rollback = (why: string): ConfirmResult => {
+    // Reihenfolge: Registry-Claims → Bindungs-Datei → Start-State zurück.
+    restoreChatClaim(chat, prevGroupClaim, dir);
+    if (legacySuperseded) restoreChatClaim(legacy!.chatId, prevLegacyClaim, dir);
+    try {
+      if (hadBindingFile) { /* Datei wurde nicht angelegt/überschrieben — bleibt */ }
+      else fs.rmSync(bindingFile, { force: true });
+    } catch { /* Rollback-Best-Effort */ }
+    try { writeJsonAtomic(startFile, doc); } catch { /* Best-Effort */ }
+    return { ok: false, error: `group bind failed (${why}) — rolled back, chat and legacy binding unchanged` };
+  };
+
   // Claim ZUERCH setzen: bei einer Kollision darf KEIN Bindungs-Artefakt und
   // keine Legacy-Deaktivierung zurückbleiben (der Chat bleibt wie er war).
   const claim = claimChat(cwd, { space, chatId: chat, kind: "group", source: "group-binding" }, dir);
@@ -183,20 +209,28 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   }
   if (!claim.ok) return { ok: false, error: "registry claim failed — group not bound (retry)" };
 
-  // Erst jetzt schreiben: Bindung, Start-State, Legacy-Deaktivierung.
-  const legacy = readWorkspacePairing(cwd, space);
-  const legacyDisabled = legacy && legacy.chatId !== chat ? { chatId: legacy.chatId, disabledAt: new Date().toISOString() } : undefined;
-  writeJsonAtomic(groupBindingFile(cwd), {
-    space, chatId: chat, kind: "group", confirmedAt: new Date().toISOString(), ...(legacyDisabled ? { legacyDisabled } : {}),
-  });
-  writeJsonAtomic(groupStartFile(cwd), { ...doc, pending: false, confirmed: true, chatId: chat });
-  if (legacyDisabled) {
-    disableChat(space, legacyDisabled.chatId, "superseded-by-group", dir);
-    const binding = readGroupBinding(cwd, space);
-    if (binding) writeJsonAtomic(groupBindingFile(cwd), { ...binding, legacyDisabled });
+  // Schreibphase — jeder Fehlschlag rollt ALLES zurück (Claim, Bindung, Start-State, Legacy).
+  try {
+    const legacyDisabled = legacySuperseded ? { chatId: legacy!.chatId, disabledAt: new Date().toISOString() } : undefined;
+    opts.onWrite?.(bindingFile);
+    writeJsonAtomic(bindingFile, {
+      space, chatId: chat, kind: "group", confirmedAt: new Date().toISOString(), ...(legacyDisabled ? { legacyDisabled } : {}),
+    });
+    if (legacyDisabled) {
+      // "absent" ist kein Fehler (es gab keinen Legacy-Claim); "failed" rollt zurück.
+      const disable = opts.disableChatImpl ?? ((sp: string, id: string, reason: string, d: string) => disableChatResult(sp, id, reason, d));
+      const disableRes = disable(space, legacyDisabled.chatId, "superseded-by-group", dir);
+      if (disableRes !== "disabled" && disableRes !== "absent") throw new Error("legacy claim could not be disabled");
+      opts.onWrite?.(bindingFile);
+      writeJsonAtomic(bindingFile, { space, chatId: chat, kind: "group", confirmedAt: new Date().toISOString(), legacyDisabled });
+    }
+    opts.onWrite?.(startFile);
+    writeJsonAtomic(startFile, { ...doc, pending: false, confirmed: true, chatId: chat });
+    const remove = opts.removeStartTokenImpl ?? ((tk: string, d: string) => removeStartToken(tk, d));
+    if (doc.token && remove(doc.token, dir) !== true) throw new Error("start token index could not be cleared");
+  } catch (e: any) {
+    return rollback(String(e?.message ?? e));
   }
-  const state = readGroupStartState(cwd);
-  if (state?.token) removeStartToken(state.token, dir);
   return { ok: true };
 }
 
@@ -323,7 +357,7 @@ export function startTokenHashRef(cwd: string): string | null {
   return st?.token ? tokenIndexHash(st.token) : null;
 }
 
-export type ClaimSyncResult = { group?: string; legacy?: string; collision?: boolean; space?: string };
+export type ClaimSyncResult = { group?: string; legacy?: string; collision?: boolean; space?: string; error?: string };
 
 /**
  * Claims aus den Workspace-DATEIEN spiegeln (bei Session-Start/Confirm) —
@@ -342,6 +376,7 @@ export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: s
     const res = claimChat(cwd, { space, chatId: binding.chatId, kind: "group", source: "group-binding" }, dir);
     out.group = binding.chatId;
     if (!res.ok && res.reason === "collision") out.collision = true;
+    if (!res.ok && !res.reason) out.error = `group claim failed for ${binding.chatId}`;
   }
   const legacy = readWorkspacePairing(cwd, space);
   if (legacy && legacy.chatId !== binding?.chatId) {
@@ -354,6 +389,7 @@ export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: s
     }, dir);
     out.legacy = legacy.chatId;
     if (!res.ok && res.reason === "collision") out.collision = true;
+    if (!res.ok && !res.reason) out.error = `legacy claim failed for ${legacy.chatId}`;
   }
   return out;
 }

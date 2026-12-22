@@ -1065,7 +1065,10 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
   const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
   const T = "SECRETTOKEN42";
-  const savedEnv = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID };
+  // Dieser Block testet den LEGACY-Send-Pfad (TELEGRAM_CHAT_ID ohne Claim):
+  // Group-Mode (Default) wäre hier fail-closed — bewusst aus.
+  const savedEnv = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, group: process.env.TELEGRAM_GROUP_MODE };
+  process.env.TELEGRAM_GROUP_MODE = "0";
 
   // 1. Ohne Token/Chat-ID → Tool wird NICHT registriert (graceful).
   delete process.env.TELEGRAM_BOT_TOKEN;
@@ -1132,6 +1135,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   globalThis.fetch = realFetch;
   if (savedEnv.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = savedEnv.token;
   if (savedEnv.chat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = savedEnv.chat;
+  if (savedEnv.group === undefined) delete process.env.TELEGRAM_GROUP_MODE; else process.env.TELEGRAM_GROUP_MODE = savedEnv.group;
 }
 
 // ─── Unit: Kontextauslastung (Spec Phase 1 — Publishing + list_agents-Anzeige) ─

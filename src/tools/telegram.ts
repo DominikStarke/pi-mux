@@ -64,7 +64,7 @@ export async function sendTelegramMessage(
  * deaktivierter Chat ⇒ deny — sonst könnte ein Nicht-Owner über die Env
  * weiterhin in den geteilten globalen Chat senden.
  */
-function claimDenial(cwdDir: string, chatId: string): string | null {
+function claimDenial(cwdDir: string, chatId: string, failClosedOnUnknown = false): string | null {
   const r = resolveChat(chatId);
   if (r.ok) {
     if (r.space !== computeSpaceId(cwdDir)) return `chat ${chatId} belongs to another workspace (owner ${r.space})`;
@@ -72,7 +72,12 @@ function claimDenial(cwdDir: string, chatId: string): string | null {
   }
   if (r.reason === "ambiguous") return `chat ${chatId} is claimed by several workspaces (denied)`;
   if (r.reason === "disabled") return `chat ${chatId} is disabled for this workspace (superseded by the group binding)`;
-  return null; // kein Claim ⇒ bestehende Allowlist-Regel gilt
+  // Review-Punkt 3: der LEGACY-DEFAULT ist fail-closed, wenn kein Workspace den
+  // Chat geclaimt hat — sonst könnte ein Nicht-Owner via TELEGRAM_CHAT_ID weiter
+  // in den geteilten globalen Chat senden. Explizit allowlistete Chats bleiben
+  //(unverändert) über die Allowlist-Regel unterscheidbar.
+  if (failClosedOnUnknown) return `chat ${chatId} is not claimed by any workspace (fail-closed default) — bind a group (telegram_group_confirm) or claim the chat explicitly`;
+  return null;
 }
 
 /** Generic Telegram-Bot-API-POST (invite-link/getMe): siehe src/telegram/api.ts
@@ -132,7 +137,9 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       } else {
         const def = process.env.TELEGRAM_CHAT_ID || null;
         if (def) {
-          const denial = claimDenial(cwd(), def);
+          // Group-Mode ist Default ⇒ der Legacy-Default muss geclaimt sein.
+          const groupMode = String(process.env.TELEGRAM_GROUP_MODE ?? "1") !== "0";
+          const denial = claimDenial(cwd(), def, groupMode);
           if (denial) return { content: [{ type: "text", text: `Telegram send failed: ${denial}.` }], details: {} };
         }
         chat = def; // Legacy-Default — nur ohne Gruppen-Bindung.
@@ -194,7 +201,8 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       } else {
         const def = process.env.TELEGRAM_CHAT_ID || null;
         if (def && !group) {
-          const denial = claimDenial(cwd(), def);
+          const groupMode = String(process.env.TELEGRAM_GROUP_MODE ?? "1") !== "0";
+          const denial = claimDenial(cwd(), def, groupMode);
           if (denial) return { content: [{ type: "text", text: `Invite link failed: ${denial}.` }], details: {} };
         }
         chat = group?.chatId || def || null; // Gruppe vor globalem Default

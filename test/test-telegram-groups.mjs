@@ -248,5 +248,62 @@ function readPairingStateLocal(cwd) { return readPairingState(cwd); }
 function markPairPair(cwd, chat) { markPairingProposed(cwd, chat); }
 function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
 
+// ─── 8. Review-Fixes 1/2/4: Registry-Fehler in der Confirm-Schreibphase ───────
+{
+  const adminYes = async () => ({ ok: true, admin: true });
+  /** Workspace mit Legacy-Bindung + offenem Gruppen-Proposal. */
+  const fresh = (dir) => {
+    const cwd = mk();
+    createPairing(cwd);
+    const ps = readPairingState(cwd); consumePairing(cwd, ps.token); markPairingProposed(cwd, "-424242");
+    confirmPairing(cwd, "-424242", computeSpaceId(cwd));
+    syncWorkspaceClaims(cwd, { dir });
+    const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-700");
+    return cwd;
+  };
+
+  // (1) Legacy-Disable-Fehler ⇒ kein ok:true, kompletter Rollback.
+  const d1 = mk(); const c1 = fresh(d1);
+  const r1 = await confirmGroupBinding(c1, "-700", { dir: d1, adminCheck: adminYes, disableChatImpl: () => "failed" });
+  check("TX: disable-Fehler → ok:false", r1.ok === false && /rolled back/.test(r1.error ?? ""), r1.error);
+  check("TX: disable-Fehler → keine Bindung, Gruppen-Claim entfernt", readGroupBinding(c1) === null && readRegistry(d1).chats["-700"] === undefined);
+  check("TX: disable-Fehler → Legacy-Claim wieder aktiv", resolveChat("-424242", d1).ok === true && readRegistry(d1).chats["-424242"].disabled !== true);
+  check("TX: disable-Fehler → Start-State bleibt pending", readGroupStartState(c1).pending === true && readGroupStartState(c1).confirmed !== true);
+
+  // (1) Token-Index-Fehler ⇒ ebenso Rollback.
+  const d2 = mk(); const c2 = fresh(d2);
+  const r2 = await confirmGroupBinding(c2, "-700", { dir: d2, adminCheck: adminYes, removeStartTokenImpl: () => false });
+  check("TX: token-index-Fehler → ok:false + Rollback", r2.ok === false && readGroupBinding(c2) === null && readGroupStartState(c2).pending === true && readRegistry(d2).chats["-700"] === undefined);
+
+  // (2) Schreibfehler in der Bindungs-Datei ⇒ Claim + Legacy zurück.
+  const d3 = mk(); const c3 = fresh(d3);
+  const r3 = await confirmGroupBinding(c3, "-700", { dir: d3, adminCheck: adminYes, onWrite: (f) => { if (f.endsWith("telegram-group.json")) throw new Error("ENOSPC"); } });
+  check("TX: Schreibfehler Bindung → ok:false", r3.ok === false && /ENOSPC/.test(r3.error ?? ""), r3.error);
+  check("TX: Schreibfehler Bindung → kein Gruppen-Claim zurückgeblieben", readRegistry(d3).chats["-700"] === undefined);
+  check("TX: Schreibfehler Bindung → Legacy bleibt aktiv", resolveChat("-424242", d3).ok === true && readRegistry(d3).chats["-424242"].disabled !== true);
+  check("TX: Schreibfehler Bindung → Start-State pending", readGroupStartState(c3).pending === true);
+
+  // (2) Schreibfehler beim Legacy-Rewrite (zweiter Write) ⇒ sauber zurück.
+  const d4 = mk(); const c4 = fresh(d4);
+  let writes = 0;
+  const r4 = await confirmGroupBinding(c4, "-700", { dir: d4, adminCheck: adminYes, onWrite: (f) => { if (f.endsWith("telegram-group.json") && ++writes === 2) throw new Error("EIO"); } });
+  check("TX: Fehler beim Legacy-Rewrite → ok:false + Rollback", r4.ok === false && readGroupBinding(c4) === null && readRegistry(d4).chats["-424242"].disabled !== true);
+
+  // (2b) Erfolgspfad mit Legacy bleibt korrekt (kein Regressionstrigger).
+  const d5 = mk(); const c5 = fresh(d5);
+  const okRes = await confirmGroupBinding(c5, "-700", { dir: d5, adminCheck: adminYes });
+  check("TX: Erfolg mit Legacy → Bindung + Legacy disabled", okRes.ok === true && readGroupBinding(c5)?.chatId === "-700" && resolveChat("-424242", d5).reason === "disabled");
+
+  // (4) syncWorkspaceClaims meldet Registry-Fehler als Wert (nicht nur Exception).
+  const dBad = mk();
+  fs.mkdirSync(path.join(dBad, "registry.json")); // Schreibzugriff unmöglich
+  const cBad = mk();
+  createPairing(cBad);
+  const psBad = readPairingState(cBad); consumePairing(cBad, psBad.token); markPairingProposed(cBad, "-424242");
+  confirmPairing(cBad, "-424242", computeSpaceId(cBad));
+  const badSync = syncWorkspaceClaims(cBad, { dir: dBad });
+  check("SYNC-ERR: Registry-Fehler → error als Rückgabewert", !!badSync.error && /claim failed/.test(badSync.error), JSON.stringify(badSync));
+}
+
 console.log(failures === 0 ? "\nALL GROUP TESTS PASSED" : `\n${failures} GROUP TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
