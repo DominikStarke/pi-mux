@@ -124,6 +124,10 @@ export type GroupChatMessage = {
 export function groupChatContent(): string {
   return "Telegram group onboarding ready — open this chat message for link/QR (short-lived; confirm with telegram_group_confirm).";
 }
+/** Pending: die Gruppe hat schon vorgeschlagen — hier wird nur bestätigt. */
+export function groupPendingContent(): string {
+  return "Telegram group proposal received — the group opened the start link; confirm with telegram_group_confirm.";
+}
 
 function extractStartToken(link: string): string | undefined {
   const m = /\?startgroup=([0-9a-f]+)/.exec(link);
@@ -151,7 +155,7 @@ export function buildGroupChatMessage(state: GroupOnboardingState): GroupChatMes
   if (state.kind === "pending") {
     return {
       customType: GROUP_CHAT_TYPE,
-      content: groupChatContent(),
+      content: groupPendingContent(),
       display: true,
       details: { pending: true, chatId: state.chatId },
     };
@@ -188,6 +192,9 @@ export function groupChatRenderData(message: any, expanded?: boolean, expandHint
   if (d.expiresAt) lines.push(`gültig bis ${new Date(d.expiresAt).toISOString()}`);
   if (d.qr) lines.push(...d.qr.split("\n").filter(Boolean));
   else lines.push(`QR nicht verfügbar (${d.qrError ?? "qrencode fehlt"}) — bitte den Textlink verwenden.`);
-  lines.push("Bot als Admin in die private Gruppe einladen, Link öffnen/QR scannen, Gruppe wählen — danach telegram_group_confirm(<chat_id>).");
+  lines.push("1) Link öffnen / QR scannen");
+  lines.push("2) die vorhandene private Gruppe auswählen");
+  lines.push("3) den Bot in dieser Gruppe mit Admin-Rechten hinzufügen");
+  lines.push("4) danach telegram_group_confirm(<chat_id>) ausführen");
   return { headline, lines };
 }

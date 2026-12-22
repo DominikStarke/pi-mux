@@ -180,6 +180,9 @@ pollt und verteilt pro `chat_id` an den richtigen Workspace
 6. Bei jedem `/new`/`/reload` wird die Bindung geprüft (Router lebt, Bot noch
    Admin, Claim gültig) — Fehler erscheinen als Warnung.
 
+**Rollback auf den privaten Chat-Flow:** `TELEGRAM_GROUP_MODE=0` — dann läuft
+das private Auto-Pairing wie bisher und das Gruppen-Onboarding entfällt.
+
 **Migration:** läuft noch ein alter Workspace-Poller, verweigert der Router den
 Start mit Diagnose — die Pi-Sessions mit `TELEGRAM_POLL=1` neu starten. Der
 Start-Offset wird vom alten Poller exakt übernommen (M1); ohne aktiven Poller

@@ -242,7 +242,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   // Expliziter Legacy-Chat → harter Fehler, kein Send.
   sends.length = 0;
   r = await pi.tools.telegram_send.execute("g5", { text: "legacy", chat_id: "-424242" });
-  check("GROUP: Legacy-Chat nach Confirm → Fehler ohne Send", r.details?.ok !== true && /disabled legacy chat/.test(r.content[0].text) && sends.length === 0, r.content[0].text);
+  check("GROUP: Legacy-Chat nach Confirm → Fehler ohne Send (strikt Gruppe)", r.details?.ok !== true && /only that group is used/.test(r.content[0].text) && sends.length === 0, r.content[0].text);
   // Gescheiterter Gruppen-Send → KEIN Retry gegen den globalen Chat.
   sends.length = 0;
   globalThis.fetch = sendFetch(false);
@@ -260,6 +260,70 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   if (saved.chat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = saved.chat;
   if (saved.all === undefined) delete process.env.TELEGRAM_ALLOWED_CHATS; else process.env.TELEGRAM_ALLOWED_CHATS = saved.all;
   if (saved.gdir === undefined) delete process.env.MUX_TELEGRAM_LOCK_DIR; else process.env.MUX_TELEGRAM_LOCK_DIR = saved.gdir;
+}
+
+
+// ─── Review D13: Outbound gegen Owner/ambiguous/disabled Claims ───────────────
+{
+  const cwd = mkCwd();
+  const prevCwd = process.cwd();
+  process.chdir(cwd);
+  const realFetch = globalThis.fetch;
+  const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
+  const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
+  const saved = { tok: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, all: process.env.TELEGRAM_ALLOWED_CHATS, gdir: process.env.MUX_TELEGRAM_LOCK_DIR };
+  const { routerDirForToken } = await import("../src/telegram/registry.ts");
+  const gdir = routerDirForToken("CLAIMTOKEN", mkCwd()); // Claims liegen PRO TOKEN
+  process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdir);
+  process.env.TELEGRAM_BOT_TOKEN = "CLAIMTOKEN";
+  process.env.TELEGRAM_CHAT_ID = "-424242";
+  process.env.TELEGRAM_ALLOWED_CHATS = "-424242";
+  const pi = mkPi(); registerTelegramTools(pi, TypeStub);
+  const sends = [];
+  globalThis.fetch = async (url, init) => { if (String(url).includes("/sendMessage")) sends.push(JSON.parse(String(init?.body ?? "{}"))); return { ok: true, json: async () => ({ ok: true, result: { message_id: 9 } }) }; };
+
+  const { claimChat } = await import("../src/telegram/registry.ts");
+  const { computeSpaceId } = await import("../src/message/session.ts");
+  // Geteilte Env: ein ANDERER Workspace besitzt den globalen Chat.
+  claimChat("/other/ws", { space: "sp-fremd", chatId: "-424242", kind: "private", source: "workspace-file" }, gdir);
+  let r = await pi.tools.telegram_send.execute("d1", { text: "aus_env" });
+  check("CLAIM-OUT: Default-Ziel gehört fremdem Workspace → deny, kein Send", r.details?.ok !== true && /belongs to another workspace/.test(r.content[0].text) && sends.length === 0, r.content[0].text);
+  r = await pi.tools.telegram_send.execute("d2", { text: "aus_env", chat_id: "-424242" });
+  check("CLAIM-OUT: explizites Ziel fremder Owner → deny", r.details?.ok !== true && /belongs to another workspace/.test(r.content[0].text));
+
+  // Ambivalenter Chat (zwei Workspaces) → deny.
+  const gdir2 = routerDirForToken("CLAIMTOKEN", mkCwd());
+  process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdir2);
+  const pi2 = mkPi(); registerTelegramTools(pi2, TypeStub);
+  claimChat("/a", { space: "sp-a", chatId: "-555", kind: "private", source: "workspace-file" }, gdir2);
+  claimChat("/b", { space: "sp-b", chatId: "-555", kind: "private", source: "workspace-file" }, gdir2);
+  process.env.TELEGRAM_ALLOWED_CHATS = "-555";
+  const r2 = await pi2.tools.telegram_send.execute("d3", { text: "x", chat_id: "-555" });
+  check("CLAIM-OUT: ambivalenter Chat → deny", r2.details?.ok !== true && /several workspaces/.test(r2.content[0].text), r2.content[0].text);
+
+  // Eigener Owner → erlaubt (Bestand).
+  const gdir3 = routerDirForToken("CLAIMTOKEN", mkCwd());
+  process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdir3);
+  const pi3 = mkPi(); registerTelegramTools(pi3, TypeStub);
+  claimChat(cwd, { space: computeSpaceId(cwd), chatId: "-424242", kind: "private", source: "workspace-file" }, gdir3);
+  sends.length = 0;
+  const r3 = await pi3.tools.telegram_send.execute("d4", { text: "eigener Chat" });
+  check("CLAIM-OUT: eigener Owner → Send wie bisher", r3.details?.ok === true && sends[0]?.chat_id === "-424242");
+
+  // Invite nach Legacy-Disable: disabled Claim ⇒ deny.
+  const gdir4 = routerDirForToken("CLAIMTOKEN", mkCwd());
+  process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdir4);
+  const pi4 = mkPi(); registerTelegramTools(pi4, TypeStub);
+  claimChat(cwd, { space: computeSpaceId(cwd), chatId: "-424242", kind: "private", source: "workspace-file", disabled: true, disabledReason: "superseded-by-group" }, gdir4);
+  const r4 = await pi4.tools.telegram_invite_link.execute("d5", {});
+  check("CLAIM-OUT: Invite gegen disableden Legacy-Chat → deny", r4.details?.ok !== true && /disabled/.test(r4.content[0].text), r4.content[0].text);
+
+  globalThis.fetch = realFetch;
+  process.chdir(prevCwd);
+  for (const [k, v] of Object.entries(saved)) {
+    const envKey = { tok: "TELEGRAM_BOT_TOKEN", chat: "TELEGRAM_CHAT_ID", all: "TELEGRAM_ALLOWED_CHATS", gdir: "MUX_TELEGRAM_LOCK_DIR" }[k];
+    if (v === undefined) delete process.env[envKey]; else process.env[envKey] = v;
+  }
 }
 
 console.log(failures === 0 ? "\nALL TELEGRAM TOOLS TESTS PASSED" : `\n${failures} TELEGRAM TOOLS TEST(S) FAILED`);

@@ -91,6 +91,9 @@ export type SessionStepsOpts = {
   poll?: string;
   /** TELEGRAM_AUTO_PAIR-Wert (Default process.env) — "0" = Opt-out. */
   autoPair?: string;
+  /** TELEGRAM_GROUP_MODE-Wert (Default process.env) — "0" = Group-Mode aus
+   *  (Rollback: privates Auto-Pairing wie bisher, kein Gruppen-Onboarding). */
+  groupMode?: string;
   /** Bot-Token (Default process.env.TELEGRAM_BOT_TOKEN). */
   token?: string;
   /** Server-Verfügbarkeit (Default: true — der Aufrufer hat ensureServer schon geprüft). */
@@ -120,7 +123,9 @@ export type SessionStepsResult = {
 /**
  * Telegram-Session-Schritte in REIHENFOLGE Server → Router → Workspace-Gruppe
  * (Health bei bestehender Bindung, sonst Start-Group-Onboarding) → privates
- * Auto-Pairing (nur solange keine Gruppe gebunden ist).
+ * Auto-Pairing. Group-Mode ist Default: das private Auto-Pairing wird dadurch
+ * unterdrückt (kein duales Onboarding) und läuft nur mit
+ * TELEGRAM_GROUP_MODE=0 (dokumentierter Rollback).
  * Wirft NIE; Fehler werden als Warning gemeldet (Token redigiert). Auto-Pairing
  * läuft nur wenn: Server ok, Poller aktiv (TELEGRAM_POLL=1), TELEGRAM_AUTO_PAIR≠0,
  * Agent ist das ROUTE_TO-Ziel (Default orchestrator), Agent hat kein parent und
@@ -155,10 +160,15 @@ export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpt
   const onboardSkip = poller.skipped || poller.ok !== true ? "poller-nicht-aktiv"
     : !token ? "kein-token"
     : (opts.agentName ?? "") !== routeTo ? "falscher-agent" : "parent-deklariert";
+  // Group-Mode ist DEFAULT: privates Auto-Pairing bleibt nur im expliziten
+  // Legacy-Modus (TELEGRAM_GROUP_MODE=0) sichtbar — kein duales Onboarding.
+  const groupMode = String(opts.groupMode ?? process.env.TELEGRAM_GROUP_MODE ?? "1") !== "0";
 
   // 3) Workspace-Gruppe: bestehende Bindung ⇒ Reload-Health (kein stiller
   //    Legacy-Fallback), sonst Onboarding-Link als Chat-Nachricht.
-  if (!onboardOk) {
+  if (!groupMode) {
+    out.group = { ran: false, skipped: "group-mode-off" };
+  } else if (!onboardOk) {
     out.group = { ran: false, skipped: onboardSkip };
   } else {
     try {
@@ -182,8 +192,9 @@ export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpt
   //    das elternlose ROUTE_TO-Ziel und NICHT mehr, wenn die Gruppe gebunden ist.
   try {
     if (!onboardOk) { out.autoPair = { ran: false, skipped: onboardSkip }; return out; }
-    if (readGroupBinding(cwd)) { out.autoPair = { ran: false, skipped: "gruppe-gebunden" }; return out; }
     if (autoPairEnv === "0") { out.autoPair = { ran: false, skipped: "opt-out" }; return out; }
+    if (groupMode) { out.autoPair = { ran: false, skipped: "group-mode" }; return out; }
+    if (readGroupBinding(cwd)) { out.autoPair = { ran: false, skipped: "gruppe-gebunden" }; return out; }
 
     const widgetState = opts.widgetStateImpl ?? ((c: string) => pairingWidgetState(c, { token, getUsername: opts.getUsername }));
     const state = await widgetState(cwd);

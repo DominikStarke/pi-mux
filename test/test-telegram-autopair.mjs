@@ -31,6 +31,10 @@ const restoreEnv = () => {
   if (savedEnv.routeTo === undefined) delete process.env.TELEGRAM_ROUTE_TO; else process.env.TELEGRAM_ROUTE_TO = savedEnv.routeTo;
   if (savedEnv.poll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = savedEnv.poll;
 };
+// Diese Suite prüft den PRIVATEN Pairing-Flow = Legacy-Modus: Group-Mode ist
+// seit dem Gruppen-MVP default an, hier bewusst aus (TELEGRAM_GROUP_MODE=0).
+process.env.TELEGRAM_GROUP_MODE = "0";
+
 let failures = 0;
 const check = (name, cond, extra = "") => {
   console.log(`${cond ? "PASS" : "FAIL"}  ${name}${extra ? ` — ${extra}` : ""}`);
@@ -117,9 +121,11 @@ const botUser = async () => "mybot";
     const cwd = mkCwd();
     return { cwd, calls: [] };
   };
+  // Diese Suite testet den PRIVATEN Flow = Legacy-Modus (Group-Mode aus).
   const baseOpts = (cwd, extra = {}) => ({
     agentName: "orchestrator",
     token: "T",
+    groupMode: "0",
     ensureServerImpl: async () => { extra.calls?.push("server"); return true; },
     pollerImpl: () => { extra.calls?.push("poller"); return { ok: true }; },
     widgetStateImpl: async () => { extra.calls?.push("widget"); return { kind: "hidden" }; },
@@ -161,7 +167,7 @@ const botUser = async () => "mybot";
   const pg = createPairing(g); consumePairing(g, pg.token); markPairingProposed(g, "-555");
   confirmPairing(g, "-555", computeSpaceId(g));
   const resG = await runTelegramSessionSteps(g, {
-    agentName: "orchestrator", token: "T",
+    agentName: "orchestrator", token: "T", groupMode: "0",
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
   });
@@ -175,7 +181,7 @@ const botUser = async () => "mybot";
   process.env.MUX_TELEGRAM_LOCK_DIR = gdir;
   const base = (cwd, extra = {}) => ({
     agentName: "orchestrator", token: "T", ensureServerImpl: async () => true, pollerImpl: () => ({ ok: true }),
-    globalDir: gdir, ...extra,
+    globalDir: gdir, groupMode: "1", ...extra,
   });
 
   // Ohne Bindung: Onboarding-State (Link), privates Auto-Pairing läuft weiter.
@@ -185,7 +191,9 @@ const botUser = async () => "mybot";
   const msgA = buildGroupChatMessage(resA.group.state);
   check("GRP: Chat-Nachricht mit Link/QR in details, Modell-Content tokenfrei",
     msgA?.customType === GROUP_CHAT_TYPE && /startgroup=aabb/.test(msgA.details.link ?? "") && !/aabb/.test(msgA.content));
-  check("GRP: Auto-Pairing läuft ohne Gruppen-Bindung weiter", resA.autoPair?.ran === true);
+  check("GRP: kein duales Onboarding — privates Pairing ist im Group-Mode suppressed", resA.autoPair?.ran === false && resA.autoPair?.skipped === "group-mode");
+  const legacyMode = await runTelegramSessionSteps(mkCwd(), base(mkCwd(), { groupMode: "0", autoPair: "1" }));
+  check("GRP: TELEGRAM_GROUP_MODE=0 → privates Auto-Pairing wie bisher (Rollback)", legacyMode.autoPair?.ran === true && legacyMode.group?.skipped === "group-mode-off");
 
   // Bestehende Bindung → Health wird geprüft, privates Auto-Pairing unterdrückt.
   const b = mkCwd();
@@ -193,7 +201,7 @@ const botUser = async () => "mybot";
   fs.writeFileSync(path.join(b, ".mux", "telegram-group.json"), JSON.stringify({ space: computeSpaceId(b), chatId: "-700", kind: "group", confirmedAt: new Date().toISOString() }));
   const resB = await runTelegramSessionSteps(b, base(b, { healthImpl: () => ({ ok: false, status: "bot-not-admin", detail: "bot demoted" }) }));
   check("GRP: Bindung → Health zurückgegeben (kein Legacy-Fallback)", resB.group?.ran === true && resB.group?.health?.status === "bot-not-admin" && resB.group?.chatId === "-700");
-  check("GRP: Bindung → privates Auto-Pairing unterdrückt", resB.autoPair?.skipped === "gruppe-gebunden");
+  check("GRP: Bindung → privates Auto-Pairing unterdrückt (group-mode)", resB.autoPair?.skipped === "group-mode");
   const notes = [];
   await runTelegramSessionSteps(b, base(b, { healthImpl: () => ({ ok: false, status: "router-dead", detail: "kein frischer Router-State" }), notify: (m) => notes.push(m) }));
   check("GRP: unhealthy Health → Warnung an die Session", notes.some((m) => /router-dead/.test(m)), JSON.stringify(notes));
@@ -209,7 +217,10 @@ const botUser = async () => "mybot";
   const expanded = groupChatRenderData(msgA, true);
   check("GRP-RENDER: expanded nennt Admin-Invite + Confirm-Schritt", expanded.lines.some((l) => /Admin/.test(l)) && expanded.lines.some((l) => /telegram_group_confirm/.test(l)));
   const pendingMsg = buildGroupChatMessage({ kind: "pending", chatId: "-700" });
-  check("GRP: pending → Hinweis ohne QR/Token", pendingMsg?.details.pending === true && pendingMsg.details.link === undefined);
+  check("GRP: pending → eigener Hinweis (nicht 'ready for link/QR')", pendingMsg?.details.pending === true && pendingMsg.details.link === undefined && /proposal received/.test(pendingMsg.content) && !/onboarding ready/.test(pendingMsg.content));
+  const order = groupChatRenderData(msgA, true).lines.join(" | ");
+  check("GRP: expanded nennt die Reihenfolge (Link/QR → Gruppe wählen → Bot als Admin → confirm)",
+    /Link öffnen/.test(order) && order.indexOf("auswählen") < order.indexOf("Admin-Rechten") && order.indexOf("Admin-Rechten") < order.indexOf("telegram_group_confirm"), order);
   check("GRP: confirmed/hidden → keine Nachricht", buildGroupChatMessage({ kind: "confirmed", chatId: "-1" }) === null && buildGroupChatMessage({ kind: "hidden" }) === null);
   const tokenOnly = buildGroupChatMessage({ kind: "token-only", token: "abcd", expiresAt: 1 });
   check("GRP: token-only → Token in details", tokenOnly?.details.isTokenOnly === true && !/abcd/.test(tokenOnly.content));

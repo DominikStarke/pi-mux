@@ -78,9 +78,14 @@ bleibt in der Workspace-Datei.
 
 ## Outbound (hart)
 
-1. explizite `chat_id` (Gruppen-Chat oder Allowlist wie bisher),
-2. sonst die Gruppen-Bindung,
-3. sonst (nur **ohne** Bindung) `TELEGRAM_CHAT_ID`.
+1. Gruppen-Bindung vorhanden ⇒ **strikt Gruppe**: jedes andere explizite Ziel
+   wird abgelehnt, `TELEGRAM_CHAT_ID` wird ignoriert.
+2. sonst explizite `chat_id`: Registry-Claim-Prüfung (fremder Owner, ambivalent
+   oder deaktiviert ⇒ deny) + Allowlist wie bisher.
+3. sonst (nur ohne Bindung) `TELEGRAM_CHAT_ID` — ebenfalls Claim-geprüft.
+
+Damit kann ein Nicht-Owner auch über die Env nicht mehr in einen geteilten
+globalen Chat senden (bzw. dorthin einladen).
 
 Nach einer bestätigten Gruppen-Bindung: der Legacy-Chat wird bei expliziter
 Nennung abgelehnt, `TELEGRAM_CHAT_ID` wird ignoriert, und ein fehlgeschlagener
@@ -109,12 +114,22 @@ Gruppen-Send löst **keinen** Retry gegen den globalen Chat aus.
 - Rollback: `MUX_TG_MODE=legacy-poller` startet den alten Workspace-Poller
   (lokaler Lock + `pollTelegramUpdates`) unverändert.
 
+## Onboarding-Modus
+
+Group-Mode ist **Default**: das private Auto-Pairing wird unterdrückt (kein
+duales Onboarding). Rollback auf den privaten Flow: `TELEGRAM_GROUP_MODE=0`
+(dann läuft das private Auto-Pairing wie bisher und es gibt kein
+Gruppen-Onboarding).
+
 ## Reload-Health
 
 `checkGroupHealth(cwd)` prüft: Bindung vorhanden (space-validiert) → Registry-
-Claim passt (nicht disabled/ambivalent) → Router-State frisch und Pid lebt →
-kein `my_chat_member`-Signal „nicht Admin". Ein Fehler wird als Warnung an die
-Session gemeldet; es gibt keinen stillen Rückfall in den globalen Chat.
+Claim passt (nicht disabled/ambivalent) → Router-State vorhanden, nicht
+`blocked` und ohne `lastError`, frisch und mit lebendem Pid (echter `pidAlive`)
+→ kein `my_chat_member`-Signal „nicht Admin". Zustände: `no-group`,
+`binding-invalid`, `router-dead`, `router-blocked`, `bot-not-admin`. Ein Fehler
+wird als Warnung an die Session gemeldet; es gibt keinen stillen Rückfall in den
+globalen Chat.
 
 ## Tools
 

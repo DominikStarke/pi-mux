@@ -17,6 +17,8 @@ import { generatePairingQr } from "../telegram/qr.ts";
 import { tgApi } from "../telegram/api.ts";
 import { workspaceSpace } from "../telegram/autopair.ts";
 import { readGroupBinding, legacyStatus, confirmGroupBinding } from "../telegram/group.ts";
+import { resolveChat } from "../telegram/registry.ts";
+import { computeSpaceId } from "../message/session.ts";
 
 /** PURE-ish core: POST to Telegram sendMessage (JSON body). Never throws.
  *  Returns the parsed Telegram response ({ ok, result:{message_id} } on
@@ -55,6 +57,24 @@ export async function sendTelegramMessage(
   }
 }
 
+
+/**
+ * Review D13: ein Ziel (explizit ODER Default) muss gegen die Registry-Claims
+ * passen. Ein Claim eines anderen Workspaces, ein ambivalenter oder ein
+ * deaktivierter Chat ⇒ deny — sonst könnte ein Nicht-Owner über die Env
+ * weiterhin in den geteilten globalen Chat senden.
+ */
+function claimDenial(cwdDir: string, chatId: string): string | null {
+  const r = resolveChat(chatId);
+  if (r.ok) {
+    if (r.space !== computeSpaceId(cwdDir)) return `chat ${chatId} belongs to another workspace (owner ${r.space})`;
+    return null;
+  }
+  if (r.reason === "ambiguous") return `chat ${chatId} is claimed by several workspaces (denied)`;
+  if (r.reason === "disabled") return `chat ${chatId} is disabled for this workspace (superseded by the group binding)`;
+  return null; // kein Claim ⇒ bestehende Allowlist-Regel gilt
+}
+
 /** Generic Telegram-Bot-API-POST (invite-link/getMe): siehe src/telegram/api.ts
  *  (eine Implementierung, geteilt — keine Duplikate). */
 
@@ -84,28 +104,39 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     }),
     async execute(_id, input: any) {
       const text = String(input?.text ?? "");
-      // Chat-Auflösung: explizite chat_id (Gruppen-Chat oder Allowlist) >
-      // Gruppen-Bindung. Nach einer bestätigten Gruppen-Bindung gibt es KEINEN
-      // Rückfall auf TELEGRAM_CHAT_ID und die Legacy-Bindung ist deaktiviert.
+      // Chat-Auflösung (Review D13):
+      //  1. Gruppen-Bindung ⇒ strikt Gruppe (kein anderes Ziel, kein Fallback);
+      //  2. sonst explizite chat_id: Claim-Prüfung (fremder Owner/ambivalent/
+      //     deaktiviert ⇒ deny) + Allowlist wie bisher;
+      //  3. sonst TELEGRAM_CHAT_ID (nur ohne Bindung) — ebenfalls Claim-geprüft.
       let chat: string | null = null;
       const group = readGroupBinding(cwd());
-      const legacy = legacyStatus(cwd());
       const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
       const replyTo = input?.reply_to_message_id != null ? String(input.reply_to_message_id).trim() : "";
-      if (explicit) {
-        if (group && explicit === legacy.legacyChatId && legacy.legacyDisabled) {
-          return { content: [{ type: "text", text: `Telegram send failed: chat ${explicit} is the disabled legacy chat — this workspace is bound to group ${group.chatId} since the group confirmation.` }], details: {} };
+      if (group) {
+        if (explicit && explicit !== group.chatId) {
+          return { content: [{ type: "text", text: `Telegram send failed: this workspace is bound to group ${group.chatId} — after a group confirmation only that group is used.` }], details: {} };
         }
-        if ((!group || explicit !== group.chatId) && !isChatAllowed(cwd(), explicit)) {
+        if (replyTo) {
+          return { content: [{ type: "text", text: "Telegram send failed: reply_to_message_id requires an explicit allowlisted chat_id (message ids are only unique per chat)." }], details: {} };
+        }
+        chat = group.chatId;
+      } else if (explicit) {
+        const denial = claimDenial(cwd(), explicit);
+        if (denial) return { content: [{ type: "text", text: `Telegram send failed: ${denial}.` }], details: {} };
+        if (!isChatAllowed(cwd(), explicit)) {
           return { content: [{ type: "text", text: `Telegram send failed: chat ${explicit} is not allowlisted (TELEGRAM_ALLOWED_CHATS/TELEGRAM_CHAT_ID/confirmed pairing).` }], details: {} };
         }
         chat = explicit;
-      } else if (group) {
-        chat = group.chatId; // Gruppen-Bindung ist DAS Ziel — kein globaler Fallback.
       } else if (replyTo) {
         return { content: [{ type: "text", text: "Telegram send failed: reply_to_message_id requires an explicit allowlisted chat_id (message ids are only unique per chat)." }], details: {} };
       } else {
-        chat = process.env.TELEGRAM_CHAT_ID || null; // Nur OHNE Gruppen-Bindung (Legacy).
+        const def = process.env.TELEGRAM_CHAT_ID || null;
+        if (def) {
+          const denial = claimDenial(cwd(), def);
+          if (denial) return { content: [{ type: "text", text: `Telegram send failed: ${denial}.` }], details: {} };
+        }
+        chat = def; // Legacy-Default — nur ohne Gruppen-Bindung.
       }
       if (!chat) {
         return { content: [{ type: "text", text: "Telegram send failed: no target chat configured (TELEGRAM_CHAT_ID or allowlisted chat_id)." }], details: {} };
@@ -152,12 +183,22 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
       const group = readGroupBinding(cwd());
       if (explicit) {
+        if (group && explicit !== group.chatId) {
+          return { content: [{ type: "text", text: `Invite link failed: this workspace is bound to group ${group.chatId} — only that group is used after a group confirmation.` }], details: {} };
+        }
+        const denial = claimDenial(cwd(), explicit);
+        if (denial) return { content: [{ type: "text", text: `Invite link failed: ${denial}.` }], details: {} };
         if ((!group || explicit !== group.chatId) && !isChatAllowed(cwd(), explicit)) {
           return { content: [{ type: "text", text: `Invite link failed: chat ${explicit} is not allowlisted.` }], details: {} };
         }
         chat = explicit;
       } else {
-        chat = group?.chatId || process.env.TELEGRAM_CHAT_ID || null; // Gruppe vor globalem Default
+        const def = process.env.TELEGRAM_CHAT_ID || null;
+        if (def && !group) {
+          const denial = claimDenial(cwd(), def);
+          if (denial) return { content: [{ type: "text", text: `Invite link failed: ${denial}.` }], details: {} };
+        }
+        chat = group?.chatId || def || null; // Gruppe vor globalem Default
       }
       if (!chat) return { content: [{ type: "text", text: "Invite link failed: no target chat configured (TELEGRAM_CHAT_ID or allowlisted chat_id)." }], details: {} };
       const result = await tgApi(token!, "createChatInviteLink", { chat_id: chat });

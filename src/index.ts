@@ -290,8 +290,9 @@ export default function (pi: ExtensionAPI) {
     if (gMsg) pi.sendMessage(gMsg, { triggerTurn: false });
     const apState = tgSteps.autoPair?.ran ? tgSteps.autoPair.state : undefined;
     const apMsg = apState ? buildPairingChatMessage(apState) : null;
-    // bewußt KEINE Dedup-Bedingung: bei JEDEM session_start (reload UND new)
-    // wird genau eine Nachricht gesendet — auch bei wiederverwendetem Token.
+    // Beide Onboarding-Nachrichten werden bei JEDEM session_start (reload UND
+    // new) erneut gesendet — bewusst ohne Dedup: die Gruppe ist der Default-Pfad,
+    // das private Pairing läuft nur im Legacy-Modus (TELEGRAM_GROUP_MODE=0).
     if (apMsg) pi.sendMessage(apMsg, { triggerTurn: false });
 
     // 4. Start receiving (tools are already registered).
