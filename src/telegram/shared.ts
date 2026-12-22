@@ -284,6 +284,9 @@ export function inboundFrameText(m: {
 }
 
 /** Home-Dir-Basis für die globale Token-Lock (ein Poller pro Token). */
+export function defaultLockDir(): string {
+  return path.join(os.homedir(), ".mux", "telegram");
+}
 export function globalLockDir(): string {
-  return process.env.MUX_TELEGRAM_LOCK_DIR?.trim() || path.join(os.homedir(), ".mux", "telegram");
+  return process.env.MUX_TELEGRAM_LOCK_DIR?.trim() || defaultLockDir();
 }

@@ -27,10 +27,10 @@ Gruppe — der globale Chat ist für diesen Workspace deaktiviert.
 
 | Baustein | Datei | Rolle |
 |---|---|---|
-| Registry | `src/telegram/registry.ts` | Globaler Zustand in `~/.mux/telegram/` (Override `MUX_TELEGRAM_LOCK_DIR`): Workspaces, Chat-Claims, Token-Hash-Index, zentraler Offset, Migrationsentscheidung, Router-State |
+| Registry | `src/telegram/registry.ts` | Globaler Zustand in `~/.mux/telegram/<token-hash>/` (Lock-Basis `~/.mux/telegram`, Override `MUX_TELEGRAM_LOCK_DIR`; Registry-Dir-Override `MUX_TELEGRAM_ROUTER_DIR`): Workspaces, Chat-Claims, Token-Hash-Index, zentraler Offset, Migrationsentscheidung, Router-State |
 | Gruppen | `src/telegram/group.ts` | Start-Group-Token (lokal), Confirm-Gates, Gruppen-Bindung, Claim-Spiegelung aus Workspace-Dateien |
 | Router | `src/telegram/router.ts` | Ein Consumer pro Token: chat_id→Workspace-Routing, `/start`-Disambiguierung, Health-Signal, zentraler Offset, Reload-Health |
-| Ownership | `src/telegram/runtime.ts` | `ensurePoller` = Registry-Registrierung + globaler Router-Lock + detacheder Child (`MUX_TG_MODE=router`); `MUX_TG_MODE=legacy-poller` bleibt Rollback |
+| Ownership | `src/telegram/runtime.ts` | `ensurePoller` = Registry-Registrierung + globaler Router-Lock + detacheder Child. Der Modus kommt aus der Umgebung (`MUX_TG_MODE`, Default `router`; `legacy-poller` = Rollback) und wird an Starter **und** Child durchgereicht. Der Child erhält die **Lock-Basis** (`MUX_TELEGRAM_LOCK_DIR`) und die **Registry-Dir** (`MUX_TELEGRAM_ROUTER_DIR`) getrennt — Parent und Child fassen damit immer dieselbe Lock-Datei `<Basis>/<token-hash>.lock` an |
 | Session | `src/telegram/integration.ts`, `chat.ts`, `src/index.ts` | Schritte Server → Router → Gruppe → privates Pairing; Onboarding/Health als Chat-Nachricht |
 | Tools | `src/tools/telegram.ts` | `telegram_group_confirm` (neu), Outbound-Regeln |
 
@@ -112,11 +112,18 @@ Gruppen-Send löst **keinen** Retry gegen den globalen Chat aus.
 ## Ownership
 
 - Ein Consumer pro Bot-Token, Ownership ausschließlich im globalen Lock
-  (`role:"router"`). Ein **frischer Legacy-Poller** (`role:"poller"`, Pid lebt)
-  ⇒ der Router startet nicht und meldet die Migrationsdiagnose (Sessions neu
-  starten). Ein toter Holder liefert nur die M1-Quelle.
+  (`<Lock-Basis>/<token-hash>.lock`, `role:"starter"` → Child schreibt `role` auf
+  den Betriebsart-Modus um). Ein **frischer Holder der anderen Betriebsart**
+  ⇒ Start verweigert (Router ⇔ Legacy-Poller), mit Migrationsdiagnose. Ein toter
+  Holder liefert nur die M1-Quelle.
+- Lock-Basis und Registry-Dir sind **getrennte** Werte: `MUX_TELEGRAM_LOCK_DIR`
+  ist die Basis für `globalLockFile` (Parent UND Child),
+  `MUX_TELEGRAM_ROUTER_DIR` ist das Token-Verzeichnis für Registry/Offset/State/
+  Log. Vorher stand in `MUX_TELEGRAM_LOCK_DIR` die Registry-Dir ⇒ Parent lockte
+  `<Basis>/<hash>.lock`, Child `<Basis>/<hash>/<hash>.lock` (zwei Consumer).
 - Rollback: `MUX_TG_MODE=legacy-poller` startet den alten Workspace-Poller
-  (lokaler Lock + `pollTelegramUpdates`) unverändert.
+  (lokaler Lock + `pollTelegramUpdates`) unverändert; der Modus wird abgeleitet
+  (Starter-Lock `mode:"poller"`) und an den Child weitergereicht.
 
 ## Onboarding-Modus
 

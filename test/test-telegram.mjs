@@ -17,7 +17,7 @@ import {
   inboundFrameText, redactSecret, tokenHash,
 } from "../src/telegram/shared.ts";
 import { pollTelegramUpdates } from "../src/telegram/poller.ts";
-import { ensurePoller, assumeOwnership, routerStartupDecision } from "../src/telegram/runtime.ts";
+import { ensurePoller, assumeOwnership, routerStartupDecision, globalLockFile } from "../src/telegram/runtime.ts";
 import { routerDirForToken, readCentralOffset, writeCentralOffset, readMigration, claimChat, resolveChat } from "../src/telegram/registry.ts";
 import { acquireLock, refreshLockIfOwner, readLock } from "../src/telegram/lock.ts";
 
@@ -348,7 +348,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const cwd3 = mkCwd();
   let env = null;
   ensurePoller(cwd3, { lockDir, token: "TOKEN-ENV", pidAlive: () => false, spawnImpl: (_c, _a, o) => { env = o?.env; return { on() {}, unref() {} }; } });
-  check("TOKEN-ISO: Child erhält MUX_TELEGRAM_LOCK_DIR = Token-Dir", env?.MUX_TELEGRAM_LOCK_DIR === routerDirForToken("TOKEN-ENV", lockDir));
+  check("TOKEN-ISO: Child erhält Lock-Basis UND Token-Registry-Dir getrennt",
+    env?.MUX_TELEGRAM_LOCK_DIR === lockDir && env?.MUX_TELEGRAM_ROUTER_DIR === routerDirForToken("TOKEN-ENV", lockDir));
   check("TOKEN-ISO: Router-Log pro Token (nicht im ersten Workspace)", fs.existsSync(path.join(routerDirForToken("TOKEN-ENV", lockDir), "router.log")));
 }
 
@@ -375,6 +376,98 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const r3 = routerStartupDecision({ dir: dir3, legacyCwd: legacy, migrationMode: "replay" });
   check("OFFSET-INITIAL: ohne zentralen Offset → Migrationsentscheidung", r3.ok === true && r3.offset === 0 && r3.source === "migration");
 }
+// ─── G6. MUX_TG_MODE wird aus der Umgebung abgeleitet und durchgereicht
+//      (dokumentierter Rollback `MUX_TG_MODE=legacy-poller`), Holder-Check ist
+//      mode-aware: router ⇔ poller nie parallel. ───────────────────────────────
+{
+  const lockDir = mkCwd();
+  const cwd = mkCwd();
+  const TOK = "MODE-LEGACY";
+  const savedMode = process.env.MUX_TG_MODE;
+  const savedPoll = process.env.TELEGRAM_POLL;
+  process.env.TELEGRAM_POLL = "1";
+  process.env.MUX_TG_MODE = "legacy-poller";
+  let env = null;
+  const res = ensurePoller(cwd, { lockDir, token: TOK, pidAlive: () => false,
+    spawnImpl: (_c, _a, o) => { env = o?.env; return { on() {}, unref() {} }; } });
+  const globLegacy = path.join(lockDir, `${tokenHash(TOK)}.lock`);
+  check("MODE: MUX_TG_MODE=legacy-poller → Spawn mit demselben Modus (kein harter 'router')",
+    res.ok === true && res.spawned === true && env?.MUX_TG_MODE === "legacy-poller", res.error ?? "");
+  const legacyDoc = JSON.parse(fs.readFileSync(globLegacy, "utf8"));
+  check("MODE: Starter-Lock trägt mode=poller", legacyDoc.role === "starter" && legacyDoc.mode === "poller");
+  check("MODE: Child bekommt Lock-Basis (nicht Registry-Dir)",
+    env?.MUX_TELEGRAM_LOCK_DIR === lockDir && env?.MUX_TELEGRAM_ROUTER_DIR === routerDirForToken(TOK, lockDir));
+
+  // Child-Handoff: der Legacy-Loop übernimmt einen starter(poller)-Lock mit passendem cwd.
+  const sleeper = spawn("sleep", ["5"]);
+  fs.writeFileSync(globLegacy, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "starter", mode: "poller" }));
+  process.chdir(cwd);
+  check("MODE-LEGACY: fremder Router-Modus-HANDOFF wird abgelehnt", assumeOwnership(globLegacy, "router") === false);
+  check("MODE-LEGACY: starter(poller)-Lock → Handoff als poller", assumeOwnership(globLegacy, "poller") === true);
+  process.chdir(REPO);
+  sleeper.kill();
+
+  // Lebender Legacy-Holder (anderer Workspace) ⇒ zweiter Legacy-Poller verweigert.
+  fs.writeFileSync(globLegacy, JSON.stringify({ pid: 54321, ts: Date.now(), cwd: "/other/ws", role: "starter", mode: "poller" }));
+  const r2 = ensurePoller(mkCwd(), { lockDir, token: TOK, pidAlive: (p) => p === 54321, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
+  check("MODE: zweiter Legacy-Poller (fremder Workspace) → verweigert", r2.ok === false && /verweigert|parallel/.test(r2.error ?? ""), r2.error ?? "");
+
+  // Lebender ROUTER (fremder Workspace) + MUX_TG_MODE=legacy-poller ⇒ verweigert.
+  const g2 = path.join(lockDir, `${tokenHash("MODE-ROUTER")}.lock`);
+  fs.writeFileSync(g2, JSON.stringify({ pid: 54322, ts: Date.now(), cwd: "/other/ws", role: "router", mode: "router" }));
+  const r3 = ensurePoller(mkCwd(), { lockDir, token: "MODE-ROUTER", pidAlive: (p) => p === 54322, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
+  check("MODE: lebender Router blockiert den Legacy-Poller (umgekehrte Richtung)",
+    r3.ok === false && /Router/.test(r3.error ?? ""), r3.error ?? "");
+
+  // Same-mode (router) + gleicher Workspace ⇒ already (kein zweiter Consumer).
+  fs.writeFileSync(g2, JSON.stringify({ pid: 54322, ts: Date.now(), cwd: path.resolve(cwd), role: "router", mode: "router" }));
+  process.env.MUX_TG_MODE = "router";
+  const r4 = ensurePoller(cwd, { lockDir, token: "MODE-ROUTER", pidAlive: () => true, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
+  check("MODE: gleicher Workspace + gleicher Modus → already", r4.ok === true && r4.already === true, JSON.stringify(r4));
+
+  // Ohne MUX_TG_MODE ⇒ Router (dokumentierter Default), unchanged.
+  delete process.env.MUX_TG_MODE;
+  let env2 = null;
+  const r5 = ensurePoller(mkCwd(), { lockDir, token: "MODE-DEFAULT", pidAlive: () => false,
+    spawnImpl: (_c, _a, o) => { env2 = o?.env; return { on() {}, unref() {} }; } });
+  check("MODE: Default ohne Env → router", r5.ok === true && r5.spawned === true && env2?.MUX_TG_MODE === "router", r5.error ?? "");
+  if (savedMode === undefined) delete process.env.MUX_TG_MODE; else process.env.MUX_TG_MODE = savedMode;
+  if (savedPoll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = savedPoll;
+}
+
+// ─── G5. Lock-Pfad-Parität: der Starter (Parent) und der Router (Child) müssen
+//      GENAU DENSELBEN globalen Lock bewachen. Vorher las der Child
+//      MUX_TELEGRAM_LOCK_DIR = Registry-Dir und lockte <base>/<hash>/<hash>.lock
+//      ⇒ nach Exit des Starters könnten zwei Consumer parallel laufen. ────────
+{
+  const lockDir = mkCwd();
+  const cwd = mkCwd();
+  const TOK = "LOCKPARITY";
+  let env = null;
+  const res = ensurePoller(cwd, { lockDir, token: TOK, pidAlive: () => false,
+    spawnImpl: (_c, _a, o) => { env = o?.env; return { on() {}, unref() {} }; } });
+  check("LOCK-PARITY: Starter hat gespawnt", res.ok === true && res.spawned === true, res.error ?? "");
+  const parentLock = path.join(lockDir, `${tokenHash(TOK)}.lock`);
+  check("LOCK-PARITY: Parent-Lock ist angelegt", fs.existsSync(parentLock));
+  // Child-Lock = GENAU die Berechnung aus routerLoop() (globalLockFile mit der
+  // Lock-Basis aus der Child-Env), kein Vergleich von Env-/Registry-Pfaden.
+  const childLock = globalLockFile(TOK, env?.MUX_TELEGRAM_LOCK_DIR?.trim() || undefined);
+  check("LOCK-PARITY: Child-Lock == Parent-Lock", childLock === parentLock, `parent=${parentLock} child=${childLock}`);
+  const lockFiles = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith(".lock")) lockFiles.push(p); } };
+  walk(lockDir);
+  check("LOCK-PARITY: genau ein Lock-File unter der Basis (kein verschachteltes <hash>/<hash>.lock)",
+    lockFiles.length === 1 && lockFiles[0] === parentLock, lockFiles.join(","));
+  // Verhalten: solange der Parent hält, darf das Child am SELBEN Pfad nicht
+  // acquisition-fähig sein (sonst zweiter Consumer).
+  const childAcq = acquireLock(childLock, { pid: 999999, ts: Date.now(), role: "router", mode: "router" });
+  check("LOCK-PARITY: Child gewinnt den vom Parent gehaltenen Lock NICHT", childAcq.acquired === false, childAcq.reason ?? "");
+  // Registry/Offset/State bleiben pro Token — getrennt von der Lock-Basis.
+  check("LOCK-PARITY: Lock-Basis und Router-Dir sind getrennte Variablen",
+    env?.MUX_TELEGRAM_LOCK_DIR === lockDir && env?.MUX_TELEGRAM_ROUTER_DIR === routerDirForToken(TOK, lockDir),
+    `lock=${env?.MUX_TELEGRAM_LOCK_DIR} reg=${env?.MUX_TELEGRAM_ROUTER_DIR}`);
+}
+
 function applySkip(dir) { const { applyOffsetMigration } = registryMod; applyOffsetMigration("skip-backlog", { dir }); }
 function applyReplay(dir) { const { applyOffsetMigration } = registryMod; applyOffsetMigration("replay", { dir }); }
 import * as registryMod from "../src/telegram/registry.ts";

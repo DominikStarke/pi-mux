@@ -33,6 +33,7 @@ import { readWorkspacePairing } from "./shared.ts";
 import { timingSafeEqual } from "node:crypto";
 import {
   claimChat, disableChatResult, registerStartToken, removeStartToken, restoreChatClaim, readRegistry, defaultRegistryDir, tokenIndexHash,
+  readStartTokenEntry, restoreStartToken,
   type ChatClaim,
 } from "./registry.ts";
 
@@ -57,6 +58,9 @@ function validId(v: unknown): string | null {
 }
 function readJson(file: string): any {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
+}
+function safeRead(file: string): string | null {
+  try { return fs.readFileSync(file, "utf8"); } catch { return null; }
 }
 function writeJsonAtomic(file: string, data: unknown): void {
   const tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -182,23 +186,39 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   if (!admin.ok) return { ok: false, error: `cannot verify bot rights: ${admin.error}` };
   if (!admin.admin) return { ok: false, error: "bot is not admin/creator in that chat — add it as admin first" };
 
-  // Snapshots für den transaktionalen Rollback (Review-Punkt 2).
+  // Snapshots für den transaktionalen Rollback (Review-Punkt 2 + Punkt 3):
+  // Claims, ROHER Bindungs-Dateiinhalt (auch bei ungültiger/alte Datei),
+  // Start-State UND der Start-Token-Index-Eintrag.
   const prevGroupClaim: ChatClaim | null = readRegistry(dir).chats?.[chat] ?? null;
   const legacy = readWorkspacePairing(cwd, space);
   const legacySuperseded = !!legacy && legacy.chatId !== chat;
   const prevLegacyClaim: ChatClaim | null = legacySuperseded ? (readRegistry(dir).chats?.[legacy!.chatId] ?? null) : null;
-  const hadBindingFile = fs.existsSync(bindingFile);
+  const prevBindingRaw: string | null = fs.existsSync(bindingFile) ? safeRead(bindingFile) : null;
+  const prevStartEntry = doc.token ? readStartTokenEntry(doc.token, dir) : null;
 
   const rollback = (why: string): ConfirmResult => {
-    // Reihenfolge: Registry-Claims → Bindungs-Datei → Start-State zurück.
-    restoreChatClaim(chat, prevGroupClaim, dir);
-    if (legacySuperseded) restoreChatClaim(legacy!.chatId, prevLegacyClaim, dir);
+    // Reihenfolge: Registry (Claims + Token-Index) → Bindungs-Datei → Start-State.
+    // Jede Rückgabe wird geprüft: ein fehlgeschlagener Restore darf NICHT als
+    // "unchanged" meldepflichtig sein.
+    const failed: string[] = [];
+    if (!restoreChatClaim(chat, prevGroupClaim, dir)) failed.push(`chat-claim ${chat}`);
+    if (legacySuperseded && !restoreChatClaim(legacy!.chatId, prevLegacyClaim, dir)) failed.push(`legacy-claim ${legacy!.chatId}`);
+    if (doc.token && !restoreStartToken(doc.token, prevStartEntry, dir)) failed.push("start-token-index");
     try {
-      if (hadBindingFile) { /* Datei wurde nicht angelegt/überschrieben — bleibt */ }
-      else fs.rmSync(bindingFile, { force: true });
-    } catch { /* Rollback-Best-Effort */ }
-    try { writeJsonAtomic(startFile, doc); } catch { /* Best-Effort */ }
-    return { ok: false, error: `group bind failed (${why}) — rolled back, chat and legacy binding unchanged` };
+      if (prevBindingRaw !== null) {
+        // ROHEN Inhalt zurück (atomisch), statt bloß zu prüfen, ob die Datei existiert.
+        const tmp = `${bindingFile}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+        fs.mkdirSync(path.dirname(bindingFile), { recursive: true });
+        fs.writeFileSync(tmp, prevBindingRaw);
+        fs.renameSync(tmp, bindingFile);
+      } else {
+        fs.rmSync(bindingFile, { force: true });
+      }
+    } catch { failed.push("binding-file"); }
+    try { writeJsonAtomic(startFile, doc); } catch { failed.push("start-state"); }
+    return failed.length === 0
+      ? { ok: false, error: `group bind failed (${why}) — rolled back, chat and legacy binding unchanged` }
+      : { ok: false, error: `group bind failed (${why}) — ROLLBACK UNVOLLSTÄNDIG (${failed.join(", ")}): Zustand kann geändert sein, bitte prüfen` };
   };
 
   // Claim ZUERCH setzen: bei einer Kollision darf KEIN Bindungs-Artefakt und

@@ -299,6 +299,24 @@ export function registerStartToken(token: string, cwd: string, space: string, tt
 export function removeStartToken(token: string, dir = defaultRegistryDir()): boolean {
   return indexToken("startTokens", token, "", "", 0, dir, true);
 }
+/** Snapshot eines Token-Index-Eintrags (für transaktionalen Rollback). */
+export function readStartTokenEntry(token: string, dir = defaultRegistryDir()): TokenEntry | null {
+  const e = readRegistry(dir).startTokens?.[tokenIndexHash(String(token ?? ""))];
+  return e ? { ...e } : null;
+}
+/** Token-Index-Eintrag gezielt setzen/entfernen (Rollback-Baustein):
+ *  `null` ⇒ entfernen, Objekt ⇒ wiederherstellen. */
+export function restoreStartToken(token: string, entry: TokenEntry | null, dir = defaultRegistryDir()): boolean {
+  const hash = tokenIndexHash(String(token ?? ""));
+  if (!hash) return false;
+  try {
+    return mutateRegistry(dir, (reg) => {
+      if (entry === null) delete reg.startTokens[hash];
+      else reg.startTokens[hash] = entry;
+      return true;
+    }).value === true;
+  } catch { return false; }
+}
 export function lookupStartToken(token: unknown, dir = defaultRegistryDir()): TokenEntry | null {
   const hash = tokenIndexHash(String(token ?? ""));
   const entry = readRegistry(dir).startTokens?.[hash];

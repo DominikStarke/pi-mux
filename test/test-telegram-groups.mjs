@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { computeSpaceId } from "../src/message/session.ts";
-import { noteChatHealth, readRegistry, registerPairToken, resolveChat, claimChat, lookupStartToken, tokenIndexHash, readChatHealth } from "../src/telegram/registry.ts";
+import { noteChatHealth, readRegistry, registerPairToken, resolveChat, claimChat, lookupStartToken, tokenIndexHash, readChatHealth, registerStartToken, removeStartToken } from "../src/telegram/registry.ts";
 import { createPairing, readWorkspacePairing, confirmPairing, consumePairing, readPairingState, markPairingProposed } from "../src/telegram/shared.ts";
 import {
   createGroupStart, peekGroupStart, consumeGroupStart, markGroupProposed, readGroupStartState,
@@ -247,6 +247,51 @@ const tgFetch = (handler) => async (url) => {
 function readPairingStateLocal(cwd) { return readPairingState(cwd); }
 function markPairPair(cwd, chat) { markPairingProposed(cwd, chat); }
 function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
+
+// ─── 8c. Punkt 3: Rollback sichert auch den START-TOKEN-INDEX (nicht nur
+//      Claims/Start-State) und den ROHEN Bindungs-Dateiinhalt. ────────────────
+{
+  const adminYes = async () => ({ ok: true, admin: true });
+  const setup = (dir) => {
+    const cwd = mk();
+    createPairing(cwd);
+    const ps = readPairingState(cwd); consumePairing(cwd, ps.token); markPairingProposed(cwd, "-424242");
+    confirmPairing(cwd, "-424242", computeSpaceId(cwd));
+    syncWorkspaceClaims(cwd, { dir });
+    const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-700");
+    registerStartToken(st.token, cwd, computeSpaceId(cwd), 10 * 60 * 1000, dir);
+    return { cwd, token: st.token };
+  };
+  const idx = (dir, token) => readRegistry(dir).startTokens?.[tokenIndexHash(token)] ?? null;
+
+  // (a) removeStartToken schlägt FEHL (und entfernt trotzdem) ⇒ Index zurück.
+  const d = mk(); const { cwd, token } = setup(d);
+  const before = idx(d, token);
+  const r = await confirmGroupBinding(cwd, "-700", { dir: d, adminCheck: adminYes, removeStartTokenImpl: (tk, dd) => { removeStartToken(tk, dd); return false; } });
+  check("TX3: token-index-Fehler → ok:false", r.ok === false, r.error);
+  check("TX3: Start-Token-Index nach Rollback wiederhergestellt",
+    JSON.stringify(idx(d, token)) === JSON.stringify(before) && !!idx(d, token), JSON.stringify(idx(d, token)));
+  check("TX3: Bindung nicht angelegt + Start-State pending",
+    readGroupBinding(cwd) === null && readGroupStartState(cwd).pending === true);
+
+  // (b) ROHER Inhalt einer bereits vorhandenen (ungültigen) Bindungs-Datei bleibt.
+  const d2 = mk(); const s2 = setup(d2);
+  const bindingPath = path.join(s2.cwd, ".mux", "telegram-group.json");
+  fs.writeFileSync(bindingPath, '{ "kaputt": true }\n');
+  const raw = fs.readFileSync(bindingPath, "utf8");
+  const r2 = await confirmGroupBinding(s2.cwd, "-700", { dir: d2, adminCheck: adminYes, removeStartTokenImpl: () => false });
+  check("TX3: alter Bindungsinhalt wird nach Rollback byte-identisch restored",
+    r2.ok === false && fs.existsSync(bindingPath) && fs.readFileSync(bindingPath, "utf8") === raw, r2.error);
+
+  // (c) Scheitert der ROLLBACK selbst, darf NICHT "unchanged" behauptet werden.
+  const d3 = mk(); const s3 = setup(d3);
+  const r3 = await confirmGroupBinding(s3.cwd, "-700", { dir: d3, adminCheck: adminYes, removeStartTokenImpl: (tk, dd) => {
+    fs.rmSync(path.join(dd, "registry.json")); fs.mkdirSync(path.join(dd, "registry.json")); // Registry unbeschreibbar
+    return false;
+  } });
+  check("TX3: Rollback-Fehler → klare Meldung, kein 'unchanged'-Anspruch",
+    r3.ok === false && /ROLLBACK UNVOLLSTÄNDIG/.test(r3.error ?? "") && !/unchanged/.test(r3.error ?? ""), r3.error);
+}
 
 // ─── 8. Review-Fixes 1/2/4: Registry-Fehler in der Confirm-Schreibphase ───────
 {
