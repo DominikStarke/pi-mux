@@ -1,0 +1,193 @@
+// Standalone tests for workspace-group onboarding (src/telegram/group.ts):
+// token lifecycle, reuse/pending/lock, confirm gates (pending/chatId/Space/
+// admin), legacy binding deactivation, health-only semantics. fetch is mocked —
+// no real tokens, no network. Start: `node test/test-telegram-groups.mjs`.
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { computeSpaceId } from "../src/message/session.ts";
+import { noteChatHealth, readRegistry, registerPairToken, lookupStartToken, tokenIndexHash, readChatHealth, claimChat } from "../src/telegram/registry.ts";
+import { createPairing, readWorkspacePairing, confirmPairing, consumePairing } from "../src/telegram/shared.ts";
+import {
+  createGroupStart, peekGroupStart, consumeGroupStart, markGroupProposed, readGroupStartState,
+  readGroupBinding, confirmGroupBinding, ensureGroupStart, groupOnboardingState, legacyStatus,
+  checkGroupAdmin, GROUP_START_ADMIN_PARAMS, startTokenHashRef, syncWorkspaceClaims,
+} from "../src/telegram/group.ts";
+
+let failures = 0;
+const check = (name, cond, extra = "") => {
+  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${extra ? ` — ${extra}` : ""}`);
+  if (!cond) failures++;
+};
+const mk = (tag = "grp") => fs.mkdtempSync(path.join(os.tmpdir(), `mux-${tag}-`));
+const realFetch = globalThis.fetch;
+const tgFetch = (handler) => async (url) => {
+  const u = String(url);
+  if (u.includes("/getMe")) return { ok: true, json: async () => ({ ok: true, result: { id: 555, username: "muxbot" } }) };
+  return { ok: true, json: async () => ({ ok: true, result: handler(u) }) };
+};
+
+// ─── 1. Token-Lifecycle ───────────────────────────────────────────────────────
+{
+  const cwd = mk();
+  const st = createGroupStart(cwd);
+  check("START: Token erzeugt (16 hex) + Datei", /^[0-9a-f]{16}$/.test(st.token) && fs.existsSync(path.join(cwd, ".mux", "telegram-startgroup.json")));
+  check("START: peek gültig", peekGroupStart(cwd, st.token) === true);
+  check("START: peek falscher/leerer Token", peekGroupStart(cwd, "ffff") === false && peekGroupStart(cwd, "") === false);
+  check("START: consume einmal", consumeGroupStart(cwd, st.token) === true && consumeGroupStart(cwd, st.token) === false);
+  check("START: nach consume nicht mehr peek-bar", peekGroupStart(cwd, st.token) === false);
+  check("START: markProposed erst nach consume", (() => {
+    const c = mk(); createGroupStart(c);
+    return markGroupProposed(c, "-100") === false; // nicht consumiert
+  })());
+  check("START: markProposed nach consume + pending", (() => {
+    const c = mk(); const s = createGroupStart(c);
+    consumeGroupStart(c, s.token);
+    return markGroupProposed(c, "-100") === true && readGroupStartState(c).pending === true && readGroupStartState(c).chatId === "-100";
+  })());
+  check("START: abgelaufener Token nicht peek-bar", (() => {
+    const c = mk();
+    fs.mkdirSync(path.join(c, ".mux"), { recursive: true });
+    fs.writeFileSync(path.join(c, ".mux", "telegram-startgroup.json"), JSON.stringify({ token: "aabbccddeeff0011", expiresAt: Date.now() - 1000, consumed: false }));
+    return peekGroupStart(c, "aabbccddeeff0011") === false;
+  })());
+}
+
+// ─── 2. ensureGroupStart: reuse / pending / lock / confirmed / token-only ─────
+{
+  const dir = mk(); const cwd = mk(); const space = computeSpaceId(cwd);
+  const getUsername = async () => "muxbot";
+  const r1 = await ensureGroupStart(cwd, { dir, getUsername, now: () => Date.now() });
+  check("ENSURE: frischer Workspace → Link mit startgroup+admin", r1.status === "link" && r1.link === `https://t.me/muxbot?startgroup=${r1.token}&admin=${GROUP_START_ADMIN_PARAMS}`, r1.link);
+  check("ENSURE: Token-Hash im Registry (Roh-Token nicht global)", !!lookupStartToken(r1.token, dir) && !fs.readFileSync(path.join(dir, "registry.json"), "utf8").includes(r1.token));
+  const r2 = await ensureGroupStart(cwd, { dir, getUsername, now: () => Date.now() });
+  check("ENSURE: offener Token wird wiederverwendet (kein Ersatz pro Start)", r2.token === r1.token && r2.status === "link");
+  // Pending schlägt nie einen neuen Link vor.
+  consumeGroupStart(cwd, r1.token); markGroupProposed(cwd, "-4242");
+  const r3 = await ensureGroupStart(cwd, { dir, getUsername, now: () => Date.now() });
+  check("ENSURE: pending → status pending, kein neuer Token", r3.status === "pending" && r3.chatId === "-4242" && r3.token === r1.token);
+  // Abgelaufen → neu.
+  const cwd2 = mk();
+  fs.mkdirSync(path.join(cwd2, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(cwd2, ".mux", "telegram-startgroup.json"), JSON.stringify({ token: "0123456789abcdef", expiresAt: Date.now() - 1, consumed: false }));
+  const r4 = await ensureGroupStart(cwd2, { dir, getUsername, now: () => Date.now() });
+  check("ENSURE: abgelaufen → neuer Token", r4.status === "link" && r4.token !== "0123456789abcdef");
+  // Bestätigte Bindung → nichts zu tun.
+  const cwd3 = mk(); const space3 = computeSpaceId(cwd3);
+  fs.mkdirSync(path.join(cwd3, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(cwd3, ".mux", "telegram-group.json"), JSON.stringify({ space: space3, chatId: "-777", kind: "group", confirmedAt: new Date().toISOString() }));
+  check("ENSURE: bestätigte Bindung → confirmed", (await ensureGroupStart(cwd3, { dir, getUsername })).status === "confirmed");
+  // Lock gehalten → skip.
+  const cwd4 = mk();
+  fs.mkdirSync(path.join(cwd4, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(cwd4, ".mux", "telegram-startgroup.lock"), JSON.stringify({ pid: 999999, ts: Date.now() }));
+  check("ENSURE: fremder lebender Lock → skip", (await ensureGroupStart(cwd4, { dir, getUsername, alive: () => true })).status === "skip");
+  // getMe nicht erreichbar → token-only.
+  check("ENSURE: kein Username → token-only", (await ensureGroupStart(mk(), { dir, getUsername: async () => null })).status === "token-only");
+  check("ENSURE: space-validiert (fremde Bindung ignorieren)", (() => {
+    const c = mk();
+    fs.mkdirSync(path.join(c, ".mux"), { recursive: true });
+    fs.writeFileSync(path.join(c, ".mux", "telegram-group.json"), JSON.stringify({ space: "sp-fremd", chatId: "-1", kind: "group", confirmedAt: "t" }));
+    return readGroupBinding(c, space) === null && readGroupBinding(c) === null;
+  })());
+  check("START: startTokenHashRef zeigt nur den Hash", startTokenHashRef(cwd) === tokenIndexHash(r1.token));
+}
+
+// ─── 3. Confirm-Gates ─────────────────────────────────────────────────────────
+{
+  const dir = mk(); const cwd = mk(); const space = computeSpaceId(cwd);
+  const adminYes = async () => ({ ok: true, admin: true });
+  const s = createGroupStart(cwd);
+  check("CONFIRM: ohne pending → ablehnen", (await confirmGroupBinding(cwd, "-1", { dir, adminCheck: adminYes })).ok === false);
+  consumeGroupStart(cwd, s.token);
+  check("CONFIRM: falscher Chat → ablehnen", (await confirmGroupBinding(cwd, "-999", { dir, adminCheck: adminYes })).ok === false);
+  markGroupProposed(cwd, "-555");
+  const noAdmin = await confirmGroupBinding(cwd, "-555", { dir, adminCheck: async () => ({ ok: true, admin: false }) });
+  check("CONFIRM: Bot nicht Admin → Fehler mit Hinweis", noAdmin.ok === false && /not admin/.test(noAdmin.error ?? ""), noAdmin.error);
+  const brokenCheck = await confirmGroupBinding(cwd, "-555", { dir, adminCheck: async () => ({ ok: false, admin: false, error: "getMe down" }) });
+  check("CONFIRM: Rechteprüfung fehlgeschlagen → Fehler", brokenCheck.ok === false && /cannot verify/.test(brokenCheck.error ?? ""));
+  const okConfirm = await confirmGroupBinding(cwd, "-555", { dir, adminCheck: adminYes });
+  check("CONFIRM: Erfolg → Bindung geschrieben", okConfirm.ok === true && readGroupBinding(cwd)?.chatId === "-555" && readGroupBinding(cwd).space === space);
+  check("CONFIRM: Chat im Registry geclaimt", readRegistry(dir).chats["-555"]?.kind === "group" && readRegistry(dir).chats["-555"].source === "group-binding");
+  check("CONFIRM: Start-Token aus dem Index entfernt", lookupStartToken(s.token, dir) === null);
+  check("CONFIRM: doppelter Confirm → ablehnen", (await confirmGroupBinding(cwd, "-555", { dir, adminCheck: adminYes })).ok === false);
+  const d2 = mk(); const c2 = mk();
+  const st2 = createGroupStart(c2); consumeGroupStart(c2, st2.token); markGroupProposed(c2, "-888");
+  claimChat("/other", { space: "sp-anderer", chatId: "-888", kind: "group", source: "group-binding" }, d2); // fremder Claim zuerst
+  const collision = await confirmGroupBinding(c2, "-888", { dir: d2, adminCheck: adminYes });
+  check("CONFIRM: Kollision mit fremdem Workspace → deny", collision.ok === false && /claimed by another/.test(collision.error ?? ""), collision.error);
+}
+
+// ─── 4. Legacy-Bindung wird nach Confirm deaktiviert (inbound+outbound) ───────
+{
+  const dir = mk(); const cwd = mk(); const space = computeSpaceId(cwd);
+  createPairing(cwd); // Privates Pairing bis zur Bestätigung führen ⇒ Legacy-Bindung
+  const p1 = readGroupStartState(mk()); void p1;
+  const { consumePairing, markPairingProposed: markPair } = await import("../src/telegram/shared.ts");
+  const pstate = (await import("../src/telegram/shared.ts")).readPairingState(cwd);
+  consumePairing(cwd, pstate.token); markPair(cwd, "-424242");
+  confirmPairing(cwd, "-424242", space);
+  syncWorkspaceClaims(cwd, { dir }); // Session-Start-Spiegelung: Legacy-Claim landet in der Registry
+  check("LEGACY: Claim gespiegelt (privater Chat, space-validiert)", readRegistry(dir).chats["-424242"]?.kind === "private" && readRegistry(dir).chats["-424242"].source === "workspace-file");
+  check("LEGACY: Ausgangsstatus Legacy-Bindung", readWorkspacePairing(cwd, space)?.chatId === "-424242" && legacyStatus(cwd).legacyDisabled === false);
+  const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-700");
+  const res = await confirmGroupBinding(cwd, "-700", { dir, adminCheck: async () => ({ ok: true, admin: true }) });
+  check("LEGACY: Confirm ok", res.ok === true);
+  const status = legacyStatus(cwd);
+  check("LEGACY: Gruppen-Chat ist Ziel, Legacy deaktiviert", status.groupChatId === "-700" && status.legacyChatId === "-424242" && status.legacyDisabled === true);
+  check("LEGACY: Registry-Claim des globalen Chats disabled", readRegistry(dir).chats["-424242"]?.disabled === true && readRegistry(dir).chats["-424242"].disabledReason === "superseded-by-group");
+  check("LEGACY: Bindung dokumentiert disabledAt", !!readGroupBinding(cwd)?.legacyDisabled?.chatId && !!readGroupBinding(cwd).legacyDisabled.disabledAt);
+  // Zwei Workspaces mit demselben globalen Chat in EINER Registry → Konflikt ⇒ deny.
+  const dir3 = mk(); const wsA = mk(); const wsB = mk();
+  for (const w of [wsA, wsB]) {
+    createPairing(w);
+    const ps = (await import("../src/telegram/shared.ts")).readPairingState(w);
+    consumePairing(w, ps.token); markPair(w, "-424242");
+    confirmPairing(w, "-424242", computeSpaceId(w));
+    syncWorkspaceClaims(w, { dir: dir3 });
+  }
+  check("LEGACY: gleicher Chat in zwei Workspaces → ambiguous (default-deny)",
+    readRegistry(dir3).chats["-424242"].ambiguous === true
+    && (await import("../src/telegram/registry.ts")).resolveChat("-424242", dir3).reason === "ambiguous");
+}
+
+// ─── 5. checkGroupAdmin (fetch gemockt) + Health-Signal-Semantik ─────────────
+{
+  globalThis.fetch = tgFetch(() => ({ status: "administrator", can_invite_users: true }));
+  const admin = await checkGroupAdmin("TOK", "-100");
+  check("ADMIN: administrator → true", admin.ok === true && admin.admin === true);
+  globalThis.fetch = tgFetch(() => ({ status: "member" }));
+  check("ADMIN: member → false", (await checkGroupAdmin("TOK", "-100")).admin === false);
+  globalThis.fetch = tgFetch(() => ({ status: "creator" }));
+  check("ADMIN: creator → true", (await checkGroupAdmin("TOK", "-100")).admin === true);
+  globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ ok: false, description: "chat not found" }) });
+  const bad = await checkGroupAdmin("TOK", "-100");
+  check("ADMIN: API-Fehler → ok:false + redigierte Meldung", bad.ok === false && !String(bad.error).includes("TOK"));
+  globalThis.fetch = realFetch;
+  // my_chat_member ist im Router nur Health (kein Confirm-Pfad) — hier die Lese-Sicht.
+  const dir = mk();
+  noteChatHealth("-100", { adminOk: false, note: "bot demoted" }, dir);
+  check("HEALTH: Signal lesbar (Routing bleibt unverändert)", readChatHealth("-100", dir)?.adminOk === false && readRegistry(dir).chats["-100"] === undefined);
+  // pairTokens bleiben vom startTokens-Index unberührt (Bestands-Pairing).
+  const dir2 = mk(); const cwd2 = mk();
+  createPairing(cwd2);
+  const pairTok = readGroupStartState(cwd2)?.token;
+  registerPairToken("pairsecret", cwd2, "sp-x", 60_000, dir2);
+  check("PAIRING: Index getrennt (pair-Token nicht als startgroup gültig)", lookupStartToken("pairsecret", dir2) === null && pairTok === undefined);
+}
+
+// ─── 6. groupOnboardingState (QR injiziert, kein echtes qrencode nötig) ───────
+{
+  const dir = mk(); const cwd = mk();
+  const state = await groupOnboardingState(cwd, { dir, getUsername: async () => "muxbot", qr: async () => ({ ok: true, qr: "█▀█" }) });
+  check("STATE: link + QR", state.kind === "link" && /startgroup=/.test(state.link) && state.qr === "█▀█");
+  const cwd2 = mk();
+  fs.mkdirSync(path.join(cwd2, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(cwd2, ".mux", "telegram-group.json"), JSON.stringify({ space: computeSpaceId(cwd2), chatId: "-1", kind: "group", confirmedAt: "t" }));
+  check("STATE: confirmed", (await groupOnboardingState(cwd2, { dir, qr: async () => ({ ok: false, error: "x" }) })).kind === "confirmed");
+  const state2 = await groupOnboardingState(mk(), { dir, getUsername: async () => null });
+  check("STATE: token-only ohne Username", state2.kind === "token-only");
+}
+
+console.log(failures === 0 ? "\nALL GROUP TESTS PASSED" : `\n${failures} GROUP TEST(S) FAILED`);
+process.exit(failures === 0 ? 0 : 1);

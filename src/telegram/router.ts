@@ -16,6 +16,7 @@
  *    erfolgreichem Ingress persistiert (Redelivery mit derselben id, Dedup beim
  *    Client bleibt).
  */
+import * as path from "node:path";
 import { computeSpaceId } from "../message/session.ts";
 import { redactSecret, recordReply, consumePairing, markPairingProposed, inboundFrameText } from "./shared.ts";
 import {
@@ -111,7 +112,12 @@ export async function pollRoutedUpdates(opts: {
     if (!skipBacklog && uid < nextOffset) { res.skipped++; continue; } // Dedup
 
     // Backlog-Modus: nur Offset weiterschieben, nichts zustellen.
-    if (skipBacklog) { nextOffset = Math.max(nextOffset, uid + 1); res.skipped++; continue; }
+    if (skipBacklog) {
+      nextOffset = Math.max(nextOffset, uid + 1);
+      writeCentralOffset(nextOffset, dir); res.nextOffset = nextOffset;
+      res.skipped++;
+      continue;
+    }
 
     const advance = () => { nextOffset = uid + 1; writeCentralOffset(nextOffset, dir); res.nextOffset = nextOffset; };
 
@@ -184,7 +190,6 @@ export async function pollRoutedUpdates(opts: {
 
     const sender = m.from ? { id: m.from.id, name: String(m.from.username || m.from.first_name || m.from.id) } : null;
     const ownerCwd = cwdFor(dir, target.space) || target.cwd;
-    recordReply(ownerCwd, chatId, m.message_id);
     const okIngress = await postIngress(c, {
       id: `tg-${uid}`, space: target.space, to: routeToFor(dir, target.space),
       text: inboundFrameText({ chatId, messageId: m.message_id, sender, isChannelPost: kind.includes("channel"), text }),
@@ -195,6 +200,7 @@ export async function pollRoutedUpdates(opts: {
       },
     });
     if (!okIngress) { res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed"); return res; }
+    recordReply(ownerCwd, chatId, m.message_id); // erst nach erfolgreicher Zustellung
     res.processed++; res.delivered++; advance();
   }
   return res;

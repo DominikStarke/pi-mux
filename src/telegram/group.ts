@@ -304,3 +304,32 @@ export function startTokenHashRef(cwd: string): string | null {
   const st = readGroupStartState(cwd);
   return st?.token ? tokenIndexHash(st.token) : null;
 }
+
+export type ClaimSyncResult = { group?: string; legacy?: string; collision?: boolean; space?: string };
+
+/**
+ * Claims aus den Workspace-DATEIEN spiegeln (bei Session-Start/Confirm) —
+ * die Registry leitet ihre Zustände nie aus Registrierungsreihenfolge ab:
+ *  1. bestätigte Gruppen-Bindung (space-validiert) ⇒ Claim kind=group;
+ *  2. sonst die space-validierte Legacy-Pairing-Bindung ⇒ Claim kind=private.
+ * Ein Chat, den bereits ein anderer Workspace claimt, macht den Chat ambivalent
+ * (default-deny für alle) — kein last-/first-writer.
+ */
+export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: string } = {}): ClaimSyncResult {
+  const dir = opts.dir ?? telegramGlobalDir();
+  const space = opts.space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
+  const out: ClaimSyncResult = { space };
+  const binding = readGroupBinding(cwd, space);
+  if (binding) {
+    const res = claimChat(cwd, { space, chatId: binding.chatId, kind: "group", source: "group-binding" }, dir);
+    out.group = binding.chatId;
+    if (!res.ok && res.reason === "collision") out.collision = true;
+  }
+  const legacy = readWorkspacePairing(cwd, space);
+  if (legacy && legacy.chatId !== binding?.chatId) {
+    const res = claimChat(cwd, { space, chatId: legacy.chatId, kind: "private", source: "workspace-file" }, dir);
+    out.legacy = legacy.chatId;
+    if (!res.ok && res.reason === "collision") out.collision = true;
+  }
+  return out;
+}
