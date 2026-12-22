@@ -16,6 +16,7 @@ import {
 import { generatePairingQr } from "../telegram/qr.ts";
 import { tgApi } from "../telegram/api.ts";
 import { workspaceSpace } from "../telegram/autopair.ts";
+import { readGroupBinding, legacyStatus, confirmGroupBinding } from "../telegram/group.ts";
 
 /** PURE-ish core: POST to Telegram sendMessage (JSON body). Never throws.
  *  Returns the parsed Telegram response ({ ok, result:{message_id} } on
@@ -83,22 +84,28 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     }),
     async execute(_id, input: any) {
       const text = String(input?.text ?? "");
-      // Chat-Auflösung: explizite chat_id (nur Allowlist) > Default-Chat.
-      // reply_to_message_id erfordert eine explizite, allowlistete chat_id —
-      // Telegram message_id ist nur PRO CHAT eindeutig, über globale IDs wird
-      // nicht geraten.
+      // Chat-Auflösung: explizite chat_id (Gruppen-Chat oder Allowlist) >
+      // Gruppen-Bindung. Nach einer bestätigten Gruppen-Bindung gibt es KEINEN
+      // Rückfall auf TELEGRAM_CHAT_ID und die Legacy-Bindung ist deaktiviert.
       let chat: string | null = null;
+      const group = readGroupBinding(cwd());
+      const legacy = legacyStatus(cwd());
       const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
       const replyTo = input?.reply_to_message_id != null ? String(input.reply_to_message_id).trim() : "";
       if (explicit) {
-        if (!isChatAllowed(cwd(), explicit)) {
+        if (group && explicit === legacy.legacyChatId && legacy.legacyDisabled) {
+          return { content: [{ type: "text", text: `Telegram send failed: chat ${explicit} is the disabled legacy chat — this workspace is bound to group ${group.chatId} since the group confirmation.` }], details: {} };
+        }
+        if ((!group || explicit !== group.chatId) && !isChatAllowed(cwd(), explicit)) {
           return { content: [{ type: "text", text: `Telegram send failed: chat ${explicit} is not allowlisted (TELEGRAM_ALLOWED_CHATS/TELEGRAM_CHAT_ID/confirmed pairing).` }], details: {} };
         }
         chat = explicit;
+      } else if (group) {
+        chat = group.chatId; // Gruppen-Bindung ist DAS Ziel — kein globaler Fallback.
       } else if (replyTo) {
         return { content: [{ type: "text", text: "Telegram send failed: reply_to_message_id requires an explicit allowlisted chat_id (message ids are only unique per chat)." }], details: {} };
       } else {
-        chat = process.env.TELEGRAM_CHAT_ID || null; // Default — per Gate immer allowlisted
+        chat = process.env.TELEGRAM_CHAT_ID || null; // Nur OHNE Gruppen-Bindung (Legacy).
       }
       if (!chat) {
         return { content: [{ type: "text", text: "Telegram send failed: no target chat configured (TELEGRAM_CHAT_ID or allowlisted chat_id)." }], details: {} };
@@ -143,13 +150,14 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     async execute(_id, input: any) {
       let chat: string | null = null;
       const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
+      const group = readGroupBinding(cwd());
       if (explicit) {
-        if (!isChatAllowed(cwd(), explicit)) {
+        if ((!group || explicit !== group.chatId) && !isChatAllowed(cwd(), explicit)) {
           return { content: [{ type: "text", text: `Invite link failed: chat ${explicit} is not allowlisted.` }], details: {} };
         }
         chat = explicit;
       } else {
-        chat = process.env.TELEGRAM_CHAT_ID || null;
+        chat = group?.chatId || process.env.TELEGRAM_CHAT_ID || null; // Gruppe vor globalem Default
       }
       if (!chat) return { content: [{ type: "text", text: "Invite link failed: no target chat configured (TELEGRAM_CHAT_ID or allowlisted chat_id)." }], details: {} };
       const result = await tgApi(token!, "createChatInviteLink", { chat_id: chat });
@@ -201,6 +209,25 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
         }],
         details: { ok: true, expires_at: expiresAt, qr_available: !!(qr.ok && qr.qr) },
       };
+    },
+  });
+
+  pi.registerTool({
+    name: "telegram_group_confirm",
+    label: "Telegram Group Confirm",
+    description:
+      "Confirm the Telegram group that opened the workspace startgroup link (mandatory). " +
+      "Checks the pending proposal, the chat id, this workspace's space and the bot's admin rights, then binds the group — " +
+      "the legacy global chat of this workspace is disabled afterwards (inbound and outbound).",
+    promptSnippet: "Confirm a Telegram group for this workspace (binds the group)",
+    parameters: Type?.Object({
+      chat_id: Type.String({ description: "The group chat id from the group proposal" }),
+    }),
+    async execute(_id, input: any) {
+      const res = await confirmGroupBinding(cwd(), input?.chat_id, { token });
+      return res.ok
+        ? { content: [{ type: "text", text: `Group ${String(input.chat_id)} bound to this workspace — messages and replies go to that group only.` }], details: { ok: true, chat_id: String(input.chat_id) } }
+        : { content: [{ type: "text", text: `Group confirm failed: ${res.error}.` }], details: {} };
     },
   });
 

@@ -92,3 +92,102 @@ export function pairingChatRenderData(message: any, expanded?: boolean, expandHi
   lines.push("Chat öffnen/scannen, dann telegram_pairing_confirm(<chat_id>) ausführen.");
   return { headline: "✉ Telegram pairing", lines };
 }
+
+// ─── Workspace-Gruppen: Start-Group-Onboarding als Chat-Nachricht ─────────────
+// Selbes Muster wie das private Auto-Pairing: Modell-Content ist tokenfrei,
+// Link/QR/Token liegen in `details` (gehen nicht in den LLM-Kontext),
+// triggerTurn:false. confirmed/hidden ⇒ keine Nachricht (kein doppeltes QR).
+
+import type { GroupOnboardingState } from "./group.ts";
+
+export const GROUP_CHAT_TYPE = "mux-telegram-startgroup";
+
+export type GroupChatDetails = {
+  link?: string;
+  token?: string;
+  expiresAt?: number;
+  qr?: string;
+  qrError?: string;
+  isTokenOnly?: boolean;
+  pending?: boolean;
+  chatId?: string;
+};
+
+export type GroupChatMessage = {
+  customType: string;
+  content: string;
+  display: true;
+  details: GroupChatDetails;
+};
+
+/** Kurzer Modell-Content — weder Token noch QR. */
+export function groupChatContent(): string {
+  return "Telegram group onboarding ready — open this chat message for link/QR (short-lived; confirm with telegram_group_confirm).";
+}
+
+function extractStartToken(link: string): string | undefined {
+  const m = /\?startgroup=([0-9a-f]+)/.exec(link);
+  return m ? m[1] : undefined;
+}
+
+/** Nachricht aus dem Onboarding-Zustand; null = keine Anzeige. */
+export function buildGroupChatMessage(state: GroupOnboardingState): GroupChatMessage | null {
+  if (state.kind === "link" && state.link) {
+    return {
+      customType: GROUP_CHAT_TYPE,
+      content: groupChatContent(),
+      display: true,
+      details: { link: state.link, token: extractStartToken(state.link), expiresAt: state.expiresAt, qr: state.qr, qrError: state.qrError },
+    };
+  }
+  if (state.kind === "token-only" && state.token) {
+    return {
+      customType: GROUP_CHAT_TYPE,
+      content: groupChatContent(),
+      display: true,
+      details: { token: state.token, expiresAt: state.expiresAt, isTokenOnly: true },
+    };
+  }
+  if (state.kind === "pending") {
+    return {
+      customType: GROUP_CHAT_TYPE,
+      content: groupChatContent(),
+      display: true,
+      details: { pending: true, chatId: state.chatId },
+    };
+  }
+  return null; // confirmed/hidden
+}
+
+/** Render-Daten (pure): collapsed = Link + Expand-Hinweis, expanded = QR + Schritte. */
+export function groupChatRenderData(message: any, expanded?: boolean, expandHint = "Ctrl+O to show QR/link"): { headline: string; lines: string[] } {
+  const d = (message?.details ?? {}) as GroupChatDetails;
+  const headline = "✉ Telegram group";
+  if (d.pending) {
+    return {
+      headline,
+      lines: expanded
+        ? ["Warte auf Bestätigung — die Gruppe hat den Start-Link geöffnet.", d.chatId ? `Bestätigen mit: telegram_group_confirm("${d.chatId}")` : "Bestätigen mit telegram_group_confirm."].filter(Boolean)
+        : [expandHint],
+    };
+  }
+  if (!expanded) {
+    const lines: string[] = [];
+    if (d.isTokenOnly) lines.push(`Token: ${d.token ?? "?"}`);
+    else if (d.link) lines.push(`Link: ${d.link}`);
+    lines.push(expandHint);
+    return { headline, lines };
+  }
+  const lines: string[] = [];
+  if (d.isTokenOnly) {
+    lines.push(`Token: ${d.token ?? "?"}`, `gültig bis ${new Date(d.expiresAt ?? 0).toISOString()}`);
+    lines.push("getMe nicht erreichbar — Link manuell bauen: https://t.me/<bot-username>?startgroup=<token>&admin=invite_users+delete_messages");
+    return { headline, lines };
+  }
+  if (d.link) lines.push(`Link: ${d.link}`);
+  if (d.expiresAt) lines.push(`gültig bis ${new Date(d.expiresAt).toISOString()}`);
+  if (d.qr) lines.push(...d.qr.split("\n").filter(Boolean));
+  else lines.push(`QR nicht verfügbar (${d.qrError ?? "qrencode fehlt"}) — bitte den Textlink verwenden.`);
+  lines.push("Bot als Admin in die private Gruppe einladen, Link öffnen/QR scannen, Gruppe wählen — danach telegram_group_confirm(<chat_id>).");
+  return { headline, lines };
+}

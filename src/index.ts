@@ -24,7 +24,7 @@ import { readContextUsage } from "./context-usage.ts";
 import registerWebTools from "./tools/web.ts";
 import registerTelegramTools from "./tools/telegram.ts";
 import { runTelegramSessionSteps, clearTelegramWidget } from "./telegram/integration.ts";
-import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingChatRenderData } from "./telegram/chat.ts";
+import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingChatRenderData, GROUP_CHAT_TYPE, buildGroupChatMessage, groupChatRenderData } from "./telegram/chat.ts";
 import { stripMuxReplyNote } from "./message.ts";
 import {
   ensureServer,
@@ -127,6 +127,17 @@ export default function (pi: ExtensionAPI) {
     const box = new Box(opts?.outputPad ?? 0, 1, (t: any) => theme.bg("customMessageBg", t));
     box.addChild(new Text(theme.fg("accent", headline), 0, 0));
     for (const line of lines) box.addChild(new Text(line, 0, 0)); // collapsed UND expanded
+    return box;
+  });
+
+  // Workspace-Gruppe: Start-Group-Link/QR als aufklappbare Chat-Nachricht
+  // (gleisches Muster wie das private Pairing — Modell-Content ist tokenfrei).
+  pi.registerMessageRenderer(GROUP_CHAT_TYPE, (message: any, opts: any, theme: any) => {
+    const expandHint = opts?.keyHint?.("app.tools.expand", "to show QR/link") ?? "Ctrl+O to show QR/link";
+    const { headline, lines } = groupChatRenderData(message, opts?.expanded, expandHint);
+    const box = new Box(opts?.outputPad ?? 0, 1, (t: any) => theme.bg("customMessageBg", t));
+    box.addChild(new Text(theme.fg("accent", headline), 0, 0));
+    for (const line of lines) box.addChild(new Text(line, 0, 0));
     return box;
   });
 
@@ -274,6 +285,9 @@ export default function (pi: ExtensionAPI) {
       notify: (m, t) => ctx.ui.notify(`mux: ${m}`, t ?? "warning"),
     });
     telegramWidgetDispose = null; // Schritte registrieren keinen Listener mehr.
+    const gState = tgSteps.group?.ran ? tgSteps.group.state : undefined;
+    const gMsg = gState ? buildGroupChatMessage(gState) : null;
+    if (gMsg) pi.sendMessage(gMsg, { triggerTurn: false });
     const apState = tgSteps.autoPair?.ran ? tgSteps.autoPair.state : undefined;
     const apMsg = apState ? buildPairingChatMessage(apState) : null;
     // bewußt KEINE Dedup-Bedingung: bei JEDEM session_start (reload UND new)

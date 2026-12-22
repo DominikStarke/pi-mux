@@ -185,5 +185,82 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
 }
 
 
+// ─── Workspace-Gruppe: Outbound strikt Gruppe, kein globaler Fallback ─────────
+{
+  const cwd = mkCwd();
+  const prevCwd = process.cwd();
+  process.chdir(cwd);
+  const realFetch = globalThis.fetch;
+  const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
+  const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
+  const T = "GROUPTOOLTOKEN";
+  // Registry-/Lock-Verzeichnis isolieren (nie das echte ~/.mux/telegram anfassen).
+  const saved = { tok: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, all: process.env.TELEGRAM_ALLOWED_CHATS, gdir: process.env.MUX_TELEGRAM_LOCK_DIR };
+  process.env.MUX_TELEGRAM_LOCK_DIR = mkCwd();
+  process.env.TELEGRAM_BOT_TOKEN = T;
+  process.env.TELEGRAM_CHAT_ID = "-424242"; // globaler Legacy-Chat
+  const pi = mkPi(); registerTelegramTools(pi, TypeStub);
+  const sends = [];
+  const sendFetch = (ok = true) => async (url, init) => {
+    if (String(url).includes("/sendMessage")) sends.push(JSON.parse(String(init?.body ?? "{}")));
+    return ok ? { ok: true, json: async () => ({ ok: true, result: { message_id: 3 } }) }
+              : { ok: false, status: 400, json: async () => ({ ok: false, description: "bot was kicked" }) };
+  };
+
+  // Bestandsfall OHNE Gruppe: Default-Chat bleibt (Regression).
+  globalThis.fetch = sendFetch();
+  let r = await pi.tools.telegram_send.execute("g1", { text: "hallo" });
+  check("GROUP: ohne Bindung → Default-Chat (Bestand unverändert)", r.details?.ok === true && sends[0]?.chat_id === "-424242", JSON.stringify(sends));
+
+  // Legacy-Bindung anlegen + Gruppen-Proposal vorbereiten.
+  const shared = await import("../src/telegram/shared.ts");
+  const grp = await import("../src/telegram/group.ts");
+  const { computeSpaceId } = await import("../src/message/session.ts");
+  shared.createPairing(cwd);
+  const ps = shared.readPairingState(cwd);
+  shared.consumePairing(cwd, ps.token); shared.markPairingProposed(cwd, "-424242");
+  shared.confirmPairing(cwd, "-424242", computeSpaceId(cwd));
+  const gs = grp.createGroupStart(cwd); grp.consumeGroupStart(cwd, gs.token); grp.markGroupProposed(cwd, "-700");
+
+  globalThis.fetch = async (url) => ({
+    ok: true,
+    json: async () => (String(url).includes("/getMe")
+      ? { ok: true, result: { id: 5, username: "muxbot" } }
+      : String(url).includes("/getChatMember") ? { ok: true, result: { status: "administrator" } } : { ok: true, result: { message_id: 2 } }),
+  });
+  check("GROUP: telegram_group_confirm registriert", !!pi.tools.telegram_group_confirm);
+  const conf = await pi.tools.telegram_group_confirm.execute("g2", { chat_id: "-700" });
+  check("GROUP: Confirm bindet die Gruppe", conf.details?.ok === true && conf.details.chat_id === "-700", conf.content[0].text);
+  const bad = await pi.tools.telegram_group_confirm.execute("g3", { chat_id: "-999" });
+  check("GROUP: Confirm ohne Proposal → Fehlermeldung", bad.details?.ok !== true && /Group confirm failed/.test(bad.content[0].text));
+
+  // Outbound ohne chat_id → Gruppe, nie der globale Chat.
+  sends.length = 0;
+  globalThis.fetch = sendFetch();
+  r = await pi.tools.telegram_send.execute("g4", { text: "in die Gruppe" });
+  check("GROUP: Default-Outbound geht an die Gruppe (kein globaler Chat)", r.details?.ok === true && sends.length === 1 && sends[0].chat_id === "-700", JSON.stringify(sends));
+  // Expliziter Legacy-Chat → harter Fehler, kein Send.
+  sends.length = 0;
+  r = await pi.tools.telegram_send.execute("g5", { text: "legacy", chat_id: "-424242" });
+  check("GROUP: Legacy-Chat nach Confirm → Fehler ohne Send", r.details?.ok !== true && /disabled legacy chat/.test(r.content[0].text) && sends.length === 0, r.content[0].text);
+  // Gescheiterter Gruppen-Send → KEIN Retry gegen den globalen Chat.
+  sends.length = 0;
+  globalThis.fetch = sendFetch(false);
+  r = await pi.tools.telegram_send.execute("g6", { text: "kaputt" });
+  check("GROUP: fehlgeschlagener Gruppen-Send → kein Retry auf globalen Chat", r.details?.ok !== true && sends.length === 1 && sends[0].chat_id === "-700", JSON.stringify(sends));
+  // Invite-Link-Default folgt der Gruppe.
+  const inviteCalls = [];
+  globalThis.fetch = async (url, init) => { inviteCalls.push(String(url) + " " + String(init?.body ?? "")); return { ok: true, json: async () => ({ ok: true, result: { invite_link: "https://t.me/x" } }) }; };
+  const inv = await pi.tools.telegram_invite_link.execute("g7", {});
+  check("GROUP: invite-link Default = Gruppe", /t\.me/.test(inv.content[0].text) && inviteCalls.some((c) => c.includes("createChatInviteLink")) && inviteCalls.some((c) => c.includes("-700")), JSON.stringify(inviteCalls));
+
+  globalThis.fetch = realFetch;
+  process.chdir(prevCwd);
+  if (saved.tok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = saved.tok;
+  if (saved.chat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = saved.chat;
+  if (saved.all === undefined) delete process.env.TELEGRAM_ALLOWED_CHATS; else process.env.TELEGRAM_ALLOWED_CHATS = saved.all;
+  if (saved.gdir === undefined) delete process.env.MUX_TELEGRAM_LOCK_DIR; else process.env.MUX_TELEGRAM_LOCK_DIR = saved.gdir;
+}
+
 console.log(failures === 0 ? "\nALL TELEGRAM TOOLS TESTS PASSED" : `\n${failures} TELEGRAM TOOLS TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

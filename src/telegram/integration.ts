@@ -20,6 +20,8 @@
 import { ensurePoller } from "./runtime.ts";
 import { redactSecret } from "./shared.ts";
 import { pairingWidgetState, type WidgetState } from "./autopair.ts";
+import { groupOnboardingState, readGroupBinding, syncWorkspaceClaims, type GroupOnboardingState } from "./group.ts";
+import { checkGroupHealth, type GroupHealth } from "./router.ts";
 
 export type PollerStartOutcome = {
   /** true = Poller-Spawn angestoßen (oder bereits laufend). */
@@ -99,16 +101,26 @@ export type SessionStepsOpts = {
   widgetStateImpl?: (cwd: string) => Promise<WidgetState>;
   /** getUsername-Injection (Tests: kein echtes getMe). */
   getUsername?: () => Promise<string | null>;
+  /** Globales Verzeichnis für Registry/Claims (Default: globalLockDir). */
+  globalDir?: string;
+  /** Gruppen-Onboarding-State (Tests injizieren). */
+  groupStateImpl?: (cwd: string) => Promise<GroupOnboardingState> | GroupOnboardingState;
+  /** Reload-Health der Gruppen-Bindung (Tests injizieren). */
+  healthImpl?: (cwd: string) => GroupHealth;
   notify?: (msg: string, type?: "info" | "warning" | "error") => void;
 };
 
 export type SessionStepsResult = {
   poller?: PollerStartOutcome;
   autoPair?: { ran: boolean; skipped?: string; state?: WidgetState };
+  /** Workspace-Gruppe: Health (Bindung vorhanden) oder Onboarding-State. */
+  group?: { ran: boolean; skipped?: string; chatId?: string; health?: GroupHealth; state?: GroupOnboardingState };
 };
 
 /**
- * Telegram-Session-Schritte in REIHENFOLGE Server → Poller → Auto-Pairing.
+ * Telegram-Session-Schritte in REIHENFOLGE Server → Router → Workspace-Gruppe
+ * (Health bei bestehender Bindung, sonst Start-Group-Onboarding) → privates
+ * Auto-Pairing (nur solange keine Gruppe gebunden ist).
  * Wirft NIE; Fehler werden als Warning gemeldet (Token redigiert). Auto-Pairing
  * läuft nur wenn: Server ok, Poller aktiv (TELEGRAM_POLL=1), TELEGRAM_AUTO_PAIR≠0,
  * Agent ist das ROUTE_TO-Ziel (Default orchestrator), Agent hat kein parent und
@@ -136,14 +148,42 @@ export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpt
   out.poller = poller;
   if (poller.warning) notify(poller.warning, "warning");
 
-  // 3) Auto-Pairing — nur NACH erfolgreichem Poller-Start und nur für das
-  //    elternlose ROUTE_TO-Ziel; niemals session_start kippen, Token nie loggen.
+  // Gate für die Telegram-Onboarding-Schritte: Poller aktiv, Token, elternloses
+  // ROUTE_TO-Ziel (wie beim privaten Auto-Pairing).
+  const onboardOk = poller.ok === true && !poller.skipped && !!token
+    && (opts.agentName ?? "") === routeTo && !opts.hasParent;
+  const onboardSkip = poller.skipped || poller.ok !== true ? "poller-nicht-aktiv"
+    : !token ? "kein-token"
+    : (opts.agentName ?? "") !== routeTo ? "falscher-agent" : "parent-deklariert";
+
+  // 3) Workspace-Gruppe: bestehende Bindung ⇒ Reload-Health (kein stiller
+  //    Legacy-Fallback), sonst Onboarding-Link als Chat-Nachricht.
+  if (!onboardOk) {
+    out.group = { ran: false, skipped: onboardSkip };
+  } else {
+    try {
+      syncWorkspaceClaims(cwd, { dir: opts.globalDir }); // Routing-Zustand aus Workspace-Dateien spiegeln
+      const binding = readGroupBinding(cwd);
+      if (binding) {
+        const health = (opts.healthImpl ?? ((c: string) => checkGroupHealth(c, { dir: opts.globalDir })))(cwd);
+        out.group = { ran: true, chatId: binding.chatId, health };
+        if (!health.ok) notify(`mux: Telegram-Gruppe ${health.status}: ${health.detail ?? ""}`, "warning");
+      } else {
+        const state = await (opts.groupStateImpl ?? ((c: string) => groupOnboardingState(c, { dir: opts.globalDir, token })))(cwd);
+        out.group = { ran: true, state };
+      }
+    } catch (e: any) {
+      out.group = { ran: false, skipped: "fehler" };
+      notify(redactSecret(token!, `Gruppen-Onboarding fehlgeschlagen: ${String(e?.message ?? e)}`), "warning");
+    }
+  }
+
+  // 4) Auto-Pairing (privater Chat) — nur NACH erfolgreichem Poller-Start, nur für
+  //    das elternlose ROUTE_TO-Ziel und NICHT mehr, wenn die Gruppe gebunden ist.
   try {
-    if (poller.skipped || poller.ok !== true) { out.autoPair = { ran: false, skipped: "poller-nicht-aktiv" }; return out; }
+    if (!onboardOk) { out.autoPair = { ran: false, skipped: onboardSkip }; return out; }
+    if (readGroupBinding(cwd)) { out.autoPair = { ran: false, skipped: "gruppe-gebunden" }; return out; }
     if (autoPairEnv === "0") { out.autoPair = { ran: false, skipped: "opt-out" }; return out; }
-    if (!token) { out.autoPair = { ran: false, skipped: "kein-token" }; return out; }
-    if ((opts.agentName ?? "") !== routeTo) { out.autoPair = { ran: false, skipped: "falscher-agent" }; return out; }
-    if (opts.hasParent) { out.autoPair = { ran: false, skipped: "parent-deklariert" }; return out; }
 
     const widgetState = opts.widgetStateImpl ?? ((c: string) => pairingWidgetState(c, { token, getUsername: opts.getUsername }));
     const state = await widgetState(cwd);

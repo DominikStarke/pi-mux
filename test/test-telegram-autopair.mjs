@@ -9,7 +9,7 @@ import {
   readWorkspacePairing, allowedChats, isChatAllowed, onPairingChanged,
 } from "../src/telegram/shared.ts";
 import { ensureWorkspacePairing, pairingWidgetState, pairingWidgetLines } from "../src/telegram/autopair.ts";
-import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingChatRenderData } from "../src/telegram/chat.ts";
+import { PAIRING_CHAT_TYPE, buildPairingChatMessage, pairingChatRenderData, GROUP_CHAT_TYPE, buildGroupChatMessage, groupChatRenderData } from "../src/telegram/chat.ts";
 import { runTelegramSessionSteps, clearTelegramWidget } from "../src/telegram/integration.ts";
 import { setQrRun } from "../src/telegram/qr.ts";
 import { computeSpaceId } from "../src/message/session.ts";
@@ -167,6 +167,53 @@ const botUser = async () => "mybot";
   });
   check("COND: confirmed → State confirmed + keine Chat-Nachricht",
     resG.autoPair?.state?.kind === "confirmed" && buildPairingChatMessage(resG.autoPair.state) === null);
+}
+
+// ─── D2. Workspace-Gruppe: Session-Schritte (Health/Onboarding) + Chat-Daten ──
+{
+  const gdir = mkCwd();
+  process.env.MUX_TELEGRAM_LOCK_DIR = gdir;
+  const base = (cwd, extra = {}) => ({
+    agentName: "orchestrator", token: "T", ensureServerImpl: async () => true, pollerImpl: () => ({ ok: true }),
+    globalDir: gdir, ...extra,
+  });
+
+  // Ohne Bindung: Onboarding-State (Link), privates Auto-Pairing läuft weiter.
+  const a = mkCwd();
+  const resA = await runTelegramSessionSteps(a, base(a, { groupStateImpl: async () => ({ kind: "link", link: "https://t.me/muxbot?startgroup=aabb&admin=invite_users+delete_messages", expiresAt: Date.now() + 60_000 }) }));
+  check("GRP: ohne Bindung → Onboarding-State link", resA.group?.ran === true && resA.group?.state?.kind === "link");
+  const msgA = buildGroupChatMessage(resA.group.state);
+  check("GRP: Chat-Nachricht mit Link/QR in details, Modell-Content tokenfrei",
+    msgA?.customType === GROUP_CHAT_TYPE && /startgroup=aabb/.test(msgA.details.link ?? "") && !/aabb/.test(msgA.content));
+  check("GRP: Auto-Pairing läuft ohne Gruppen-Bindung weiter", resA.autoPair?.ran === true);
+
+  // Bestehende Bindung → Health wird geprüft, privates Auto-Pairing unterdrückt.
+  const b = mkCwd();
+  fs.mkdirSync(path.join(b, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(b, ".mux", "telegram-group.json"), JSON.stringify({ space: computeSpaceId(b), chatId: "-700", kind: "group", confirmedAt: new Date().toISOString() }));
+  const resB = await runTelegramSessionSteps(b, base(b, { healthImpl: () => ({ ok: false, status: "bot-not-admin", detail: "bot demoted" }) }));
+  check("GRP: Bindung → Health zurückgegeben (kein Legacy-Fallback)", resB.group?.ran === true && resB.group?.health?.status === "bot-not-admin" && resB.group?.chatId === "-700");
+  check("GRP: Bindung → privates Auto-Pairing unterdrückt", resB.autoPair?.skipped === "gruppe-gebunden");
+  const notes = [];
+  await runTelegramSessionSteps(b, base(b, { healthImpl: () => ({ ok: false, status: "router-dead", detail: "kein frischer Router-State" }), notify: (m) => notes.push(m) }));
+  check("GRP: unhealthy Health → Warnung an die Session", notes.some((m) => /router-dead/.test(m)), JSON.stringify(notes));
+
+  // Gates gelten auch für die Gruppe.
+  const c = mkCwd();
+  check("GRP: poller inaktiv → group skipped", (await runTelegramSessionSteps(c, base(c, { pollerImpl: () => ({ ok: false, skipped: true }) }))).group?.skipped === "poller-nicht-aktiv");
+  check("GRP: falscher Agent → group skipped", (await runTelegramSessionSteps(mkCwd(), base(mkCwd(), { agentName: "worker" }))).group?.skipped === "falscher-agent");
+
+  // Renderer-Daten: collapsed ohne QR, expanded mit Schritthinweis.
+  const collapsed = groupChatRenderData(msgA, false, "F2 to show QR/link");
+  check("GRP-RENDER: collapsed = Link + Expand-Hinweis (kein QR)", collapsed.lines.length === 2 && /startgroup=/.test(collapsed.lines[0]) && collapsed.lines[1] === "F2 to show QR/link" && !collapsed.lines.some((l) => l.includes("█")));
+  const expanded = groupChatRenderData(msgA, true);
+  check("GRP-RENDER: expanded nennt Admin-Invite + Confirm-Schritt", expanded.lines.some((l) => /Admin/.test(l)) && expanded.lines.some((l) => /telegram_group_confirm/.test(l)));
+  const pendingMsg = buildGroupChatMessage({ kind: "pending", chatId: "-700" });
+  check("GRP: pending → Hinweis ohne QR/Token", pendingMsg?.details.pending === true && pendingMsg.details.link === undefined);
+  check("GRP: confirmed/hidden → keine Nachricht", buildGroupChatMessage({ kind: "confirmed", chatId: "-1" }) === null && buildGroupChatMessage({ kind: "hidden" }) === null);
+  const tokenOnly = buildGroupChatMessage({ kind: "token-only", token: "abcd", expiresAt: 1 });
+  check("GRP: token-only → Token in details", tokenOnly?.details.isTokenOnly === true && !/abcd/.test(tokenOnly.content));
+  delete process.env.MUX_TELEGRAM_LOCK_DIR;
 }
 
 // ─── E. Auto-Pairing als Chat-Nachricht (Inhalt/Details/Dedup/Renderer-Daten) ───
