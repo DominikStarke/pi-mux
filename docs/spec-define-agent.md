@@ -8,7 +8,7 @@ deterministically and returns the **start command** — the agent itself is
 ## User flow (this is the contract)
 
 ```
-User:      "erstelle agent für task x"
+User:      "create an agent for task x"
    ↓       orchestrator calls define_agent with the YAML fields
 Tool:      writes <cwd>/agents/<name>.yaml   (deterministic, atomic, idempotent)
    ↓       and returns: relative path + name + start command

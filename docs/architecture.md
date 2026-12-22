@@ -8,24 +8,24 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | File | Purpose |
 |---|---|
 | `index.ts` | Extension entry point: `session_start` → register session, boot server, start receiving |
-| `message.ts` | Kompatibilitäts-Barrel: re-exportiert die öffentliche Client-API unverändert (Phase-1-Modularisierung) |
-| `message/*.ts` | Client-Implementation: `config` (Port/Node-Bin), `session` (Registry/Identität), `rooms`, `server-boot` (ensureServer), `client` (HTTP), `receive` (SSE/Ingest), `format`, `context` (B3-Inlining), `tools` (Tool/Command-Registration) — typebox-free → standalone testbar |
+| `message.ts` | Compatibility barrel: re-exports the public client API unchanged (phase-1 modularisation) |
+| `message/*.ts` | Client implementation: `config` (port/node bin), `session` (registry/identity), `rooms`, `server-boot` (ensureServer), `client` (HTTP), `receive` (SSE/ingest), `format`, `context` (B3 inlining), `tools` (tool/command registration) — typebox-free → standalone testable |
 | `server.ts` | Communication server (Node built-ins only; `node server.ts` runs directly) |
 | `agent-def.ts` | Minimal YAML parser for agent definitions (no dependencies, standalone testable; quoted scalars top-level + list items roundtrip) and `resolveAgentDefPath` (`<cwd>/agents` → `.mux/agents` → global) |
 | `status.ts` | Status presence in `<cwd>/.mux/status.json` (idle/busy + short task line) |
-| `context-usage.ts` | Kontextauslastung-Helper (reine Funktionen): `readContextUsage(ctx)` liest pi's `ctx.getContextUsage()` (Validierung, keine Eigen-Schätzung), `isStaleUsage` (>15 min), `formatContextUsage(meta, stale?)` → `[ctx …]`-Anzeige für list_agents — ältere Werte bleiben als letzter bekannter Wert mit `· stale` (`CONTEXT_USAGE_STALE_MARKER`) sichtbar; wirft nie |
+| `context-usage.ts` | Context usage helpers (pure functions): `readContextUsage(ctx)` reads pi's `ctx.getContextUsage()` (validation, no own estimation), `isStaleUsage` (>15 min), `formatContextUsage(meta, stale?)` → the `[ctx …]` display for list_agents — older values stay visible as the last known value with `· stale` (`CONTEXT_USAGE_STALE_MARKER`); never throws |
 | `handoffs.ts` | Handoff notes per task in `<cwd>/.mux/handoffs/<task>.md` (pure fs/path functions) |
-| `message/define-agent.ts` | `define_agent`: deterministischster Schreiber für `<cwd>/agents/<name>.yaml` (feste Feldreihenfolge, atomar, idempotent) + Shell-quotierter Startbefehl; startet NIE einen Agenten (Spec `docs/spec-define-agent.md`) |
+| `message/define-agent.ts` | `define_agent`: deterministic writer for `<cwd>/agents/<name>.yaml` (fixed field order, atomic, idempotent) + shell-quoted start command; never starts an agent (spec `docs/spec-define-agent.md`) |
 | `tools/web.ts` | Web tools: `web_fetch` (Jina Reader, no key) + `web_search` (Brave, only with `BRAVE_API_KEY`) |
-| `tools/telegram.ts` | Telegram tools: `telegram_send`, `telegram_invite_link`, `telegram_pairing_start`, `telegram_pairing_confirm` (registrieren ab `TELEGRAM_BOT_TOKEN`; First-Chat-Fix: send/invite melden Konfigurationsfehler beim Call, ohne Ziel-Chat konfiguriert) |
+| `tools/telegram.ts` | Telegram tools: `telegram_send`, `telegram_invite_link`, `telegram_pairing_start`, `telegram_pairing_confirm`, `telegram_group_confirm`, `telegram_group_unbind` (register from `TELEGRAM_BOT_TOKEN` on; first-chat fix: send/invite report a configuration error at call time when no target chat is configured) |
 | `telegram/registry.ts` | Global workspace registry (`~/.mux/telegram/<token-hash>/`): workspaces, chat claims (chat_id→workspace, collision⇒ambiguous⇒deny), token hash index (sha256 only), central offset + explicit migration decision, router state |
 | `telegram/group.ts` | Workspace group: start-group token (reuse/pending/lock), confirm gates (pending/chatId/space/membership), group binding, unbind + disabled tombstones, claim mirroring from the workspace files |
 | `telegram/router.ts` | Shared router (one consumer per token): chat_id routing with default-deny, `/start` disambiguation (startTokens=group, pairTokens=private pairing), `my_chat_member` health only, central offset, reload health |
 | `telegram/*.ts` | Telegram ingress: `shared` (pure helpers: redaction, allowlist, replies, pairing, workspace state, change registry), `api` (shared tgApi/getMe), `lock` (atomic ownership locks), `poller` (getUpdates core), `runtime` (ensurePoller + standalone loop), `autopair` (workspace auto pairing + state), `group`/`registry`/`router` (workspace groups), `chat` (auto pairing as an expandable chat message), `ingress` (server handler for `POST /ingress/telegram`), `integration` (session steps: server→poller→pairing, state returned) |
 | `secrets.ts` | Loads `~/.pi/agent/mux.env` (KEY=VALUE) into `process.env`; the real environment always wins |
 | `test/test-message.mjs` | Standalone smoke test (repo-root `test/`): `node test/test-message.mjs` (Node ≥ 23.6); own test server; port via `MUX_TEST_PORT` |
-| `test/test-define-agent.mjs` | Standalone-Tests für `define_agent`: Byte-Determinismus, Idempotenz, Listenreihenfolge, Namens-/Thinking-Validierung, Quote-Roundtrip, Prompt-Block, Suchpräzedenz, Startbefehl, Orchestrator-Freigabe |
-| `test/test-context-usage.mjs`, `test/test-telegram-integration.mjs` | Standalone-Tests für die Kontextauslastung und die Poller-Integration (injizierter Starter, keine Locks/Children) |
+| `test/test-define-agent.mjs` | Standalone tests for `define_agent`: byte determinism, idempotency, list order, name/thinking validation, quoting roundtrip, prompt block, search precedence, start command, orchestrator-only release |
+| `test/test-context-usage.mjs`, `test/test-telegram-integration.mjs` | Standalone tests for context usage and the poller integration (injected starter, no locks/children) |
 
 ## Flow
 
