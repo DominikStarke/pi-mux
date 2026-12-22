@@ -99,6 +99,11 @@ you:           runs that command yourself — until then no agent process exists
 - **Handoffs** — `save_handoff` / `load_handoff` / `list_handoffs` persist a
   task's state as Markdown so a successor can pick it up. Convention:
   [docs/spec-handoffs.md](docs/spec-handoffs.md).
+- **Workspace groups (Telegram)** — one shared router per bot token serves all
+  workspaces: bind a private group with the `startgroup` link (chat message +
+  QR), confirm it with `telegram_group_confirm`, and from then on messages and
+  replies go to that group only — the global chat is disabled for that
+  workspace. Convention: [docs/spec-telegram-groups.md](docs/spec-telegram-groups.md).
 - **Message options** — `urgent: false` delivers "when the recipient is free"
   (follow-up) instead of interrupting; `context: ["path:start-end"]` attaches
   file excerpts the recipient receives inline.

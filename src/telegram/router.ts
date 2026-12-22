@@ -18,7 +18,7 @@
  */
 import * as path from "node:path";
 import { computeSpaceId } from "../message/session.ts";
-import { redactSecret, recordReply, consumePairing, markPairingProposed, inboundFrameText } from "./shared.ts";
+import { redactSecret, recordReply, consumePairing, markPairingProposed, inboundFrameText, isChatAllowed } from "./shared.ts";
 import {
   readRegistry, resolveChat, noteChatHealth, readChatHealth, lookupStartToken, lookupPairToken, removeStartToken,
   removePairToken, readCentralOffset, writeCentralOffset, readRouterState, telegramGlobalDir, OFFSET_SKIP_BACKLOG,
@@ -60,6 +60,20 @@ function routeToFor(dir: string, space: string): string {
 }
 function cwdFor(dir: string, space: string): string {
   return readRegistry(dir).workspaces?.[space]?.cwd || "";
+}
+
+/**
+ * Fallback für den Fall „Chat ist in der Registry UNBEKANNT": explizit
+ * konfigurierte Allowlists (Env `TELEGRAM_ALLOWED_CHATS` + bestätigte Chats im
+ * Workspace-File)weiterhin nutzen — nur wenn GENAU EIN Workspace den
+ * Chat kennt (sonst default-deny). So bleiben bestehende Env-Allowlist-Setups
+ * ohne Registry-Claim funktionsfähig, ohne First-/Last-Writer-Effekt.
+ */
+function envFallbackTarget(chatId: string, dir: string): { ok: boolean; space?: string; cwd?: string; reason?: string } {
+  const hits = Object.values(readRegistry(dir).workspaces ?? {}).filter((w) => isChatAllowed(w.cwd, chatId));
+  if (hits.length === 1) return { ok: true, space: hits[0].space, cwd: hits[0].cwd };
+  if (hits.length > 1) return { ok: false, reason: "ambiguous" };
+  return { ok: false, reason: "unknown" };
 }
 
 /** Ein Durchlauf: holt Updates, routet sie, persistiert den zentralen Offset. */
@@ -184,7 +198,11 @@ export async function pollRoutedUpdates(opts: {
     }
 
     // ── normale Nachricht: chat_id → Workspace (default-deny) ────────────────
-    const target = resolveChat(chatId, dir);
+    let target = resolveChat(chatId, dir);
+    if (!target.ok && target.reason === "unknown") {
+      const fb = envFallbackTarget(chatId, dir);
+      if (fb.ok) target = { ok: true, space: fb.space!, cwd: fb.cwd!, kind: "private", claim: null as any };
+    }
     if (!target.ok) { res.skipped++; advance(); continue; }
     if (!text.trim()) { res.skipped++; advance(); continue; }
 

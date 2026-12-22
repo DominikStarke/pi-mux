@@ -7,6 +7,24 @@ Older history (swarm-v1 era, German) lived in the removed archive.
 
 ## [Unreleased]
 
+### Added — Telegram workspace groups (shared router)
+- **One shared router per bot token** (`src/telegram/router.ts`): a global
+  registry (`src/telegram/registry.ts`) maps `chat_id` → workspace; unknown,
+  ambiguous or disabled chats are denied by default. Token hashes only are
+  global, raw tokens stay in the workspace file.
+- **Group binding** (`src/telegram/group.ts`): `startgroup` deep link
+  (`?startgroup=<token>&admin=…`, chat message + QR), `/start@<bot> <token>`
+  disambiguation via the hash index, `telegram_group_confirm` (proposal, chat
+  id, space, bot admin rights). After confirmation only the group is used —
+  the legacy global chat is disabled inbound and outbound, with no
+  `TELEGRAM_CHAT_ID` fallback and no retry against the global chat.
+- **Ownership**: single global router lock (a live legacy workspace poller is
+  refused with a migration diagnosis); `MUX_TG_MODE=legacy-poller` remains as a
+  rollback. Offset takeover from the legacy holder (M1), otherwise fail-closed
+  with an explicit `TELEGRAM_OFFSET_MIGRATION=skip-backlog|replay` decision.
+- Reload health check for the group binding (no silent legacy fallback).
+- Spec: [docs/spec-telegram-groups.md](docs/spec-telegram-groups.md).
+
 ### Added — pi-mux communication core
 - Agent registry per project (`<cwd>/.mux/session.json`), auto-resume by
   `MUX_NAME` — the registry is the ONLY resume source.

@@ -1,0 +1,141 @@
+# Spec: Workspace-Gruppen (Telegram) — Shared Router + Gruppen-Bindung
+
+Ein Bot-Token, viele Workspaces: statt eines Pollers pro Workspace pollt **ein
+Shared Router** die Updates und verteilt sie über eine **globale Registry** an die
+Workspaces. Der User bindet eine bestehende **private Gruppe** per
+Start-Group-Link; danach läuft alles (Inbound **und** Outbound) nur noch in dieser
+Gruppe — der globale Chat ist für diesen Workspace deaktiviert.
+
+## Genehmigter User-Flow
+
+```
+1. User legt die private Gruppe an und fügt den Bot als ADMIN hinzu.
+2. Beim /new bzw. /reload zeigt der Workspace einen Chat-Nachricht + QR:
+     https://t.me/<bot>?startgroup=<token>&admin=invite_users+delete_messages
+3. User öffnet den Link, wählt die Gruppe → Telegram liefert IM GRUPPENCHAT
+     /start@<bot> <token>        (NIEMALS /startgroup@<bot> als Befehl)
+4. Der Router erkennt /start <token> über den Hash-Index und schlägt dem
+   Owner-Workspace die Gruppe vor.
+5. User/Agent bestätigt: telegram_group_confirm("<chat_id>")
+   → prüft pending + chatId + Space + Bot-Adminrechte → bindet die Gruppe.
+6. Ab jetzt: Nachrichten und Replies nur in dieser Gruppe.
+7. Bei /new und /reload wird die Bindung geprüft (Router lebt, Bot ist noch
+   Admin, Claim gültig) — bei Fehlern eine Warnung, nie ein stiller Rückfall.
+```
+
+## Architektur
+
+| Baustein | Datei | Rolle |
+|---|---|---|
+| Registry | `src/telegram/registry.ts` | Globaler Zustand in `~/.mux/telegram/` (Override `MUX_TELEGRAM_LOCK_DIR`): Workspaces, Chat-Claims, Token-Hash-Index, zentraler Offset, Migrationsentscheidung, Router-State |
+| Gruppen | `src/telegram/group.ts` | Start-Group-Token (lokal), Confirm-Gates, Gruppen-Bindung, Claim-Spiegelung aus Workspace-Dateien |
+| Router | `src/telegram/router.ts` | Ein Consumer pro Token: chat_id→Workspace-Routing, `/start`-Disambiguierung, Health-Signal, zentraler Offset, Reload-Health |
+| Ownership | `src/telegram/runtime.ts` | `ensurePoller` = Registry-Registrierung + globaler Router-Lock + detacheder Child (`MUX_TG_MODE=router`); `MUX_TG_MODE=legacy-poller` bleibt Rollback |
+| Session | `src/telegram/integration.ts`, `chat.ts`, `src/index.ts` | Schritte Server → Router → Gruppe → privates Pairing; Onboarding/Health als Chat-Nachricht |
+| Tools | `src/tools/telegram.ts` | `telegram_group_confirm` (neu), Outbound-Regeln |
+
+Dateien (lokal im Workspace): `.mux/telegram-startgroup.json` (Token/Expiry/
+consumed/pending), `.mux/telegram-group.json` (Bindung {space, chatId,
+confirmedAt, legacyDisabled?}), `.mux/telegram-poller.log` (Router-Log, wie bisher).
+Global: `registry.json`, `offset.json`, `migration.json`, `router-state.json`,
+`<token-hash>.lock`. **Nur Token-Hashes (sha256) sind global**, der Roh-Token
+bleibt in der Workspace-Datei.
+
+## Registry und Routing
+
+- `chats[<chat_id>]` = Claim {space, cwd, kind, source, disabled?, ambiguous?}.
+  Claims werden **aus den Workspace-Dateien gespiegelt** (`syncWorkspaceClaims`
+  bei jedem Session-Start und bei Confirm) — nie aus der Registrierungsreihenfolge.
+- **Unbekannter Chat** ⇒ kein Frame (default-deny). **Ambivalenter Chat** (zwei
+  Workspaces) ⇒ default-deny für ALLE, bis ein expliziter Overrideentscheidung (Folgephase) getroffen wird.
+  **Deaktivierter Chat** (Legacy nach Gruppen-Confirm) ⇒ default-deny.
+- `/start <token>`: Hash in `startTokens` ⇒ Gruppen-Proposal an den Owner;
+  sonst in `pairTokens` ⇒ bestehendes privates Pairing-Proposal (unverändert);
+  sonst Drop. Der Token wird erst **nach** erfolgreichem Ingress consumiert
+  (Retry-sicher), danach pending für den Confirm.
+- **Allowlist-Fallback:** ist ein Chat in der Registry unbekannt, prüft der
+  Router die expliziten Allowlists der registrierten Workspaces
+  (`TELEGRAM_ALLOWED_CHATS` + `.mux/telegram-allowlist.json`). Kennte ihn genau
+  EIN Workspace ⇒ dorthin; kannten ihn mehrere (mux.env ist pro Machine geteilt)
+  ⇒ default-deny. So bleiben Env-Setups ohne Registry-Claim nutzbar, ohne
+  First-/Last-Writer.
+- `my_chat_member` ist **nur** ein Health-Signal (Bot beigetreten/entfernt/
+  Admin entzogen) und niemals eine Bestätigungsquelle; `chat_join_request` ist
+  bewusst noch nicht behandelt (Folgephase).
+- Offset ist zentral und wird nur nach erfolgreichem Ingress persistiert
+  (Redelivery mit derselben `tg-<update_id>`, Client-Dedup bleibt).
+
+## Legacy-Policy (geteilter globaler Chat)
+
+- **Vorrang** hat die bestehende, space-validierte `.mux/telegram-workspace.json`-
+  Bindung (Privates Pairing) — danach die Gruppen-Bindung, danach ein expliziter
+  manueller Override (Folgephase). Es gibt **keinen** last-/first-writer.
+- Kollision ⇒ `ambiguous` ⇒ inbound und outbound für alle betroffenen Workspaces
+  verweigert (Diagnose statt Raten).
+- Nach dem Gruppen-Confirm wird die bisherige Legacy-Bindung dieses Workspaces
+  **ausdrücklich deaktiviert** (Registry-Claim `disabled` + `legacyDisabled` in
+  der Bindung): inbound wird nicht mehr beliefert, outbound ebenfalls nicht (siehe unten).
+
+## Outbound (hart)
+
+1. explizite `chat_id` (Gruppen-Chat oder Allowlist wie bisher),
+2. sonst die Gruppen-Bindung,
+3. sonst (nur **ohne** Bindung) `TELEGRAM_CHAT_ID`.
+
+Nach einer bestätigten Gruppen-Bindung: der Legacy-Chat wird bei expliziter
+Nennung abgelehnt, `TELEGRAM_CHAT_ID` wird ignoriert, und ein fehlgeschlagener
+Gruppen-Send löst **keinen** Retry gegen den globalen Chat aus.
+`telegram_invite_link` folgt derselben Reihenfolge.
+
+## Offset-Migration (fail-closed)
+
+- **M1** — gibt es einen (auch toten) Legacy-Holder, ist **dessen**
+  `<cwd>/.mux/telegram-offset.json` maßgeblich und wird exakt übernommen
+  (`MUX_TG_LEGACY_CWD` vom Starter übergeben).
+- **M2** — ohne Holder und ohne Entscheidung: der Router pollt **nicht**, schreibt
+  die Diagnose nach `router-state.json` + Log und wiederholt den Versuch.
+  **Niemals** automatisch `max()` über Workspace-Offsets.
+- Explizite Entscheidung: `TELEGRAM_OFFSET_MIGRATION=skip-backlog` (Backlog
+  verwerfen) oder `=replay` (Offset 0; Telegram begrenzt auf ~24 h, Dedup fängt
+  Duplikate). Wird in `migration.json` persistiert und hat Vorrang vor M1.
+- Alte lokale Offset-Dateien bleiben unangetastet (Rollback).
+
+## Ownership
+
+- Ein Consumer pro Bot-Token, Ownership ausschließlich im globalen Lock
+  (`role:"router"`). Ein **frischer Legacy-Poller** (`role:"poller"`, Pid lebt)
+  ⇒ der Router startet nicht und meldet die Migrationsdiagnose (Sessions neu
+  starten). Ein toter Holder liefert nur die M1-Quelle.
+- Rollback: `MUX_TG_MODE=legacy-poller` startet den alten Workspace-Poller
+  (lokaler Lock + `pollTelegramUpdates`) unverändert.
+
+## Reload-Health
+
+`checkGroupHealth(cwd)` prüft: Bindung vorhanden (space-validiert) → Registry-
+Claim passt (nicht disabled/ambivalent) → Router-State frisch und Pid lebt →
+kein `my_chat_member`-Signal „nicht Admin". Ein Fehler wird als Warnung an die
+Session gemeldet; es gibt keinen stillen Rückfall in den globalen Chat.
+
+## Tools
+
+| Tool | Änderung |
+|---|---|
+| `telegram_group_confirm` | **neu**: bestätigt die Gruppen-Proposal (pending + chatId + Space + Admin-Rechte) |
+| `telegram_send` | Zielauflösung wie oben; Legacy-Chat nach Confirm abgelehnt |
+| `telegram_invite_link` | Default = Gruppen-Bindung (vor `TELEGRAM_CHAT_ID`) |
+| `telegram_pairing_start` / `_confirm` | unverändert (privater Chat-Flow bleibt) |
+
+## Folgephasen (bewusst nicht hier)
+
+Private Invite-QRs mit `creates_join_request=true` (ohne `member_limit`),
+optionale User-ID-Allowlist, explizites Owner-Override-Tool, Auto-Approval von
+Join-Requests.
+
+## Tests
+
+`test/test-telegram-registry.mjs` (Routing/Claims/Kollision/Token-Index/Offset-
+Entscheidung), `test/test-telegram-groups.mjs` (Token-Lifecycle, Confirm-Gates,
+Legacy-Deaktivierung), `test/test-telegram-router.mjs` (Routing, default-deny,
+`/start`-Disambiguierung, Redelivery, Skip-Backlog, Health), Gruppen-Blöcke in
+`test/test-telegram-tools.mjs` und `test/test-telegram-autopair.mjs`,
+Ownership-Umstellung in `test/test-telegram.mjs`. Alle fetch-gemockt.

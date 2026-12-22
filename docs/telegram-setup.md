@@ -156,3 +156,34 @@ call time when no target chat is configured, instead of silently not registering
 ## Verify
 Ask the agent to send a Telegram message, or check the bot delivered it. The
 tool reports `{ok, message_id}` in its result details on success.
+
+## Workspace-Gruppe (empfohlen)
+
+Statt des globalen privaten Chats bindet jeder Workspace eine **eigene private
+Gruppe**. Der Bot wird von allen Workspaces geteilt; ein **einziger** Router
+pollt und verteilt pro `chat_id` an den richtigen Workspace
+([spec-telegram-groups.md](spec-telegram-groups.md)).
+
+1. Private Gruppe anlegen, Bot als **Admin** hinzufügen
+   (Rechte: Einladen, Nachrichten löschen — der Start-Group-Link fragt beides ab).
+2. Pi-Session mit `TELEGRAM_POLL=1` starten (`/new` oder `/reload`): die Session
+   zeigt Link **und QR** (`https://t.me/<bot>?startgroup=<token>&admin=…`, 10 min
+   gültig, einmalig benutzbar).
+3. Link öffnen/QR scannen → **Gruppe auswählen** → in der Gruppe entsteht
+   `/start@<bot> <token>` (kein `/startgroup@…`-Befehl).
+4. In der Session bestätigen: `telegram_group_confirm("<chat_id>")` — geprüft
+   werden Proposal, Chat-ID, Workspace-Space und die Bot-Adminrechte.
+5. Danach: Nachrichten und Replies nur in dieser Gruppe. Die bisherige globale
+   Chat-Bindung dieses Workspaces ist deaktiviert (inbound und outbound);
+   `TELEGRAM_CHAT_ID` wird ignoriert, ein fehlgeschlagener Gruppen-Versand fällt
+   **nicht** auf den globalen Chat zurück.
+6. Bei jedem `/new`/`/reload` wird die Bindung geprüft (Router lebt, Bot noch
+   Admin, Claim gültig) — Fehler erscheinen als Warnung.
+
+**Migration:** läuft noch ein alter Workspace-Poller, verweigert der Router den
+Start mit Diagnose — die Pi-Sessions mit `TELEGRAM_POLL=1` neu starten. Der
+Start-Offset wird vom alten Poller exakt übernommen (M1); ohne aktiven Poller
+ist die Migration **fail-closed** und braucht eine explizite Entscheidung:
+`TELEGRAM_OFFSET_MIGRATION=skip-backlog` (Backlog verwerfen) oder `=replay`
+(Offset 0 — Duplikate fängt der bestehende Dedup). Alte lokale Offset-Dateien
+bleiben liegen (Rollback über `MUX_TG_MODE=legacy-poller`).

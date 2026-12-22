@@ -90,6 +90,38 @@ const msg = (uid, chatId, text, extra = {}) => ({
   check("DENY: Owner-Workspace bleibt ungeschrieben (kein Reply-Mapping)", !fs.existsSync(path.join(a2, ".mux", "telegram-replies.json")));
 }
 
+// ─── 2b. Env-Allowlist-Fallback: genau ein Workspace ⇒ Route, mehrere ⇒ deny ──
+{
+  const { dir, a, b } = setup();
+  fs.mkdirSync(path.join(b, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(b, ".mux", "telegram-allowlist.json"), JSON.stringify({ chats: ["-888"] }));
+  // Workspace-B-Datei kennt den Chat; die Env bleibt leer (sie ist pro Machine
+  // geteilt und würde jeden Workspace treffen → dann wäre der Chat ambivalent).
+  const m = mockFetch([msg(15, "-888", "env-erlaubt"), msg(16, "-889", "niemand erlaubt")]);
+  const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
+  check("ENV-FALLBACK: genau ein Workspace kennt den Chat → dorthin geroutet", r.delivered === 1 && m.ingresses[0].space === "sp-b" && m.ingresses[0].to === "boss");
+  check("ENV-FALLBACK: unbekannter Chat bleibt deny", r.delivered === 1 && m.ingresses.every((i) => i.telegram.chat_id === "-888"));
+  // Kennen mehrere Workspaces denselben Chat (gleiche Env) ⇒ ambivalent ⇒ deny.
+  fs.mkdirSync(path.join(a, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(a, ".mux", "telegram-allowlist.json"), JSON.stringify({ chats: ["-888"] }));
+  const m2 = mockFetch([msg(17, "-888", "geteilter env-Chat")]);
+  const r2 = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m2.f, serverUrl: "http://x", offset: 18 });
+  check("ENV-FALLBACK: von mehreren Workspaces geteilt → default-deny", r2.delivered === 0 && m2.ingresses.length === 0);
+}
+
+// Geteilte Env-Allowlist (mux.env ist pro Machine) ⇒ von mehreren Workspaces
+// gesehen ⇒ ambivalent ⇒ default-deny (kein Raten, kein last-writer).
+{
+  const { dir, a, b } = setup();
+  const savedEnv = process.env.TELEGRAM_ALLOWED_CHATS;
+  process.env.TELEGRAM_ALLOWED_CHATS = "-999";
+  const m = mockFetch([msg(18, "-999", "geteilter env-Chat")]);
+  const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
+  check("ENV-FALLBACK: geteilte Env-Allowlist über mehrere Workspaces → default-deny", r.delivered === 0 && m.ingresses.length === 0);
+  void a; void b;
+  if (savedEnv === undefined) delete process.env.TELEGRAM_ALLOWED_CHATS; else process.env.TELEGRAM_ALLOWED_CHATS = savedEnv;
+}
+
 // ─── 3. /start-Disambiguierung: Gruppen-Token vs. Pairing-Token ───────────────
 {
   const { dir, a, b } = setup();

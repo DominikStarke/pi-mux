@@ -1,5 +1,12 @@
 # Spec: Telegram-Tools + Inbound-Bridge (MVP Phase 1)
 
+> **Update (Workspace-Gruppen):** der Dauerbetrieb läuft nicht mehr als Poller
+> pro Workspace, sondern als **ein Shared Router pro Bot-Token** mit globaler
+> Registry und chat_id→Workspace-Routing. Gruppen-Bindung, Legacy-Policy und
+> Offset-Migration stehen in [spec-telegram-groups.md](spec-telegram-groups.md);
+> der private Pairing-Flow unten bleibt gültig (der Router disambiguiert
+> `/start <token>` über den globalen Hash-Index).
+
 Agents können dem User über einen Telegram-Bot schreiben (outbound) und
 empfangen seine Nachrichten (inbound via Polling), antworten mit Reply-Context,
 teilen Invite-Links bestehender Chats und koppeln neue private Chats per
