@@ -78,7 +78,7 @@ export function clearTelegramWidget(prevDispose: (() => void) | null, setPairing
   try { setPairingWidget?.(undefined); } catch { /* Widget optional */ }
 }
 
-// ─── Session-Schritte: Server → Poller → Auto-Pairing (+ pi-Widget) ───────────
+// ─── Session steps: server → poller → auto pairing (+ pi widget) ───────────
 
 export type SessionStepsOpts = {
   /** Name of the current agent (for the ROUTE_TO check). */
@@ -87,9 +87,9 @@ export type SessionStepsOpts = {
   hasParent?: boolean;
   /** Zielagent-Name (Default process.env.TELEGRAM_ROUTE_TO || "orchestrator"). */
   routeTo?: string;
-  /** TELEGRAM_POLL-Wert (Default process.env). */
+  /** TELEGRAM_POLL value (default: process.env). */
   poll?: string;
-  /** TELEGRAM_AUTO_PAIR-Wert (Default process.env) — "0" = Opt-out. */
+  /** TELEGRAM_AUTO_PAIR value (default: process.env) — "0" = opt-out. */
   autoPair?: string;
   /** TELEGRAM_GROUP_MODE value (default process.env) — "0" = group mode off
    *  (rollback: private auto pairing as before, no group onboarding). */
@@ -121,7 +121,7 @@ export type SessionStepsResult = {
 };
 
 /**
- * Telegram-Session-Schritte in REIHENFOLGE Server → Router → Workspace-Gruppe
+ * Telegram session steps in order: server → router → workspace group
  * (health when a binding exists, otherwise start-group onboarding) → private
  * auto pairing. Group mode is the default: the private auto pairing is thereby
  * suppressed (no dual onboarding) and only runs with

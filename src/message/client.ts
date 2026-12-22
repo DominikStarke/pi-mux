@@ -32,5 +32,5 @@ export function postAck(serverUrl: string, uuid: string, ids: string[]): void {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ uuid, ids }),
     signal: AbortSignal.timeout(5_000),
-  }).catch(() => { /* still — Dedup deckt Ack-Verlust ab */ });
+  }).catch(() => { /* fire and forget — dedup covers a lost ack */ });
 }

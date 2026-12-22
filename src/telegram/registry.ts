@@ -46,7 +46,7 @@ export type ChatClaim = {
  *  disabled through the group confirm). */
   disabled?: boolean;
   disabledReason?: string;
-  /** true ⇒ zwei Workspaces beanspruchen denselben Chat → default-deny. */
+  /** true ⇒ two workspaces claim the same chat → default-deny. */
   ambiguous?: boolean;
   conflicts?: string[];
   updatedAt: string;

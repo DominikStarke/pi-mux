@@ -18,10 +18,10 @@ const CTX_MAX_EMBEDDED = 3;
  * Embeds the context references from `refs` as blocks (empty = nothing).
  * Unresolvable/rejected/capped ⇒ the reference stays visible as a text line:
  * `[context] <ref> (not embedded: <reason>)`. The snapshot timestamp makes
- * wandernde Zeilennummern evident.
+ * shifting line numbers visible.
  */
 export function expandContextRefs(cwd: string, refs: string[], now: Date = new Date()): string {
-  const stamp = now.toTimeString().slice(0, 8); // HH:MM:SS (lokal)
+  const stamp = now.toTimeString().slice(0, 8); // HH:MM:SS (local)
   const root = path.resolve(cwd);
   const out: string[] = [];
   let embedded = 0;
@@ -40,7 +40,7 @@ export function expandContextRefs(cwd: string, refs: string[], now: Date = new D
       continue;
     }
     if (embedded >= CTX_MAX_EMBEDDED) {
-      out.push(`[context] ${ref} (not embedded: cap ${CTX_MAX_EMBEDDED} erreicht)\n`);
+      out.push(`[context] ${ref} (not embedded: cap ${CTX_MAX_EMBEDDED} reached)\n`);
       continue;
     }
     const abs = path.resolve(root, filePath);

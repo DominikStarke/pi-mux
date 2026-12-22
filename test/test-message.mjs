@@ -224,7 +224,7 @@ check("YAML: prompt block scalar", def.prompt === "# Role: mydev\n\nline two wit
   check("PATH: absolute", resolveAgentDefPath(path.join(dir, "abs.yaml"), "/somwhere") === path.join(dir, "abs.yaml"));
   check("PATH: .mux/agents without suffix", resolveAgentDefPath("inner", dir) === path.join(dir, ".mux", "agents", "inner.yaml"));
   check("PATH: .mux/agents with suffix", resolveAgentDefPath("inner.yaml", dir) === path.join(dir, ".mux", "agents", "inner.yaml"));
-  check("PATH: unknown → null", resolveAgentDefPath("geheim", dir) === null);
+  check("PATH: unknown → null", resolveAgentDefPath("no-such-def", dir) === null);
   // Without MUX_AGENT_DIR the repo <repo>/agents is the default global level —
   // no "global" test name exists there, so still null.
   check("PATH: without env no global hit (repo agents empty for test name)", resolveAgentDefPath("global", dir) === null);
@@ -237,7 +237,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("PATH: global, so with .yaml suffix", resolveAgentDefPath("global.yaml", dir) === path.join(globalDir, "global.yaml"));
   delete process.env.MUX_AGENT_DIR;
   // Repo agents (<repo>/agents) — independent of cwd.
-  const repoHit = resolveAgentDefPath("orchestrator", "/irgendein/cwd");
+  const repoHit = resolveAgentDefPath("orchestrator", "/any/cwd");
   // Expected path derived dynamically from this file's own location:
   // test lives in <repo-root>/src/ → repo root = one level up.
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -352,7 +352,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 
   // 4. Stranger: kid1 → out (no family) blocked; leak check with a neutral target.
   let err4 = null;
-  try { await sendMsg(muxUrl(), "kid1", "out", "hallo-fremder", sp, "boss"); } catch (e) { err4 = e; }
+  try { await sendMsg(muxUrl(), "kid1", "out", "hello-foreign", sp, "boss"); } catch (e) { err4 = e; }
   check("FAMILY: stranger blocked", !!err4 && /not connected/.test(String(err4?.message)));
   let err4b = null;
   try { await sendMsg(muxUrl(), "kid1", "ghost-q", "x", sp, "boss"); } catch (e) { err4b = e; }
@@ -369,10 +369,10 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   await new Promise((r) => setTimeout(r, 300));
 }
 
-// ─── E2E: Delivery v1 — Outbox / Ack (isierter Server on eigenem Port) ──
-// Eigene Server-Instanz with kurzem TTL (1s) + Cap 5, with it flow/Grenzen
-// without Wartezeiten testbar are. Raw-SSE-Client statt receiveLoop (volles
-// Kontroll- over Reconnects); message.ts stays untouched (package A3).
+// ─── E2E: delivery v1 — outbox / ack (detached server on its own port) ──────
+// Its own server instance with a short TTL (1s) + cap 5, so the flow and its
+// limits are testable without waiting. A raw SSE client instead of receiveLoop
+// (full control over reconnects); message.ts stays untouched (package A3).
 {
   const OB_PORT = 9619;
   const obDir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-outbox-"));
@@ -389,7 +389,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     try { healthy = (await fetch(`${obUrl}/healthz`)).ok; } catch { /* starts */ }
     if (!healthy) await settle(250);
   }
-  check("OUTBOX: Server bootet with TTL/Cap-Env", healthy);
+  check("OUTBOX: the server boots with the TTL/cap env", healthy);
 
   const post = async (route, body) => {
     const r = await fetch(`${obUrl}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -416,21 +416,21 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
             for (const line of raw.split("\n")) if (line.startsWith("data: ")) { try { frames.push(JSON.parse(line.slice(6))); } catch { /* kaputt */ } }
           }
         }
-      } catch { /* abgebrochen */ }
+      } catch { /* cancelled */ }
     })();
     return { frames, close: () => { ctrl.abort(); return done; } };
   };
 
   const OB_UUID = "abababab-1111-2222-3333-444444444444";
 
-  // 1. Live-Zustellung (produziert so Audit-Event deliver-live).
+  // 1. Live delivery (produces the audit event deliver-live).
   const s1 = openStream(OB_UUID, "obx");
   await settle(500);
-  const live = await post("/msg", { from: "src", to: "obx", text: "live-eins" });
+  const live = await post("/msg", { from: "src", to: "obx", text: "live-one" });
   await settle(300);
-  check("OUTBOX: live zugestellt (queued:false, delivered:[uuid])",
+  check("OUTBOX: live delivery (queued:false, delivered:[uuid])",
     live.data.ok === true && live.data.queued === false && live.data.delivered.length === 1 && live.data.delivered[0] === OB_UUID &&
-    s1.frames.some((f) => f.text === "live-eins" && f.queued === false));
+    s1.frames.some((f) => f.text === "live-one" && f.queued === false));
 
   // 2. Offline → parked (delivered empty, queued:true, id returned).
   await s1.close();
@@ -439,14 +439,14 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("OUTBOX: offline → parked (queued:true, delivered:[])",
     m1.data.ok === true && m1.data.queued === true && Array.isArray(m1.data.delivered) && m1.data.delivered.length === 0 && typeof m1.data.id === "string");
 
-  // 3. Ack removes the Id SOFORT — Reconnect liefert nothing more.
+  // 3. The ack removes the id immediately — a reconnect delivers nothing more.
   const ack1 = await post("/ack", { uuid: OB_UUID, ids: [m1.data.id] });
   check("OUTBOX: ack removed:1", ack1.data.ok === true && ack1.data.removed === 1);
   const ack2 = await post("/ack", { uuid: OB_UUID, ids: ["fremd-id-xyz"] });
-  check("OUTBOX: ack unknown Id → stilles No-op (removed:0)", ack2.data.ok === true && ack2.data.removed === 0);
+  check("OUTBOX: an ack for an unknown id → a silent no-op (removed:0)", ack2.data.ok === true && ack2.data.removed === 0);
   const s2 = openStream(OB_UUID, "obx");
   await settle(600);
-  check("OUTBOX: after Ack no Redelivery", !s2.frames.some((f) => f.id === m1.data.id));
+  check("OUTBOX: no redelivery after the ack", !s2.frames.some((f) => f.id === m1.data.id));
   await s2.close();
   await settle(400);
 
@@ -455,16 +455,16 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const s3 = openStream(OB_UUID, "obx");
   await settle(600);
   const rf = s3.frames.find((f) => f.id === m2.data.id);
-  check("OUTBOX: redelivered with SELBER id + queued:true", !!rf && rf.queued === true && rf.text === "redeliver-mich");
+  check("OUTBOX: redelivered with the SAME id + queued:true", !!rf && rf.queued === true && rf.text === "redeliver-mich");
   await s3.close();
   await settle(400);
 
-  // 5. TTL-flow: not abgeholte Entries verschwinden after TTL.
+  // 5. TTL flow: entries that were never picked up disappear after the TTL.
   const m3 = await post("/msg", { from: "src", to: "obx", text: "verfall-reich" });
   await settle(1500); // TTL = 1s
   const s4 = openStream(OB_UUID, "obx");
   await settle(600);
-  check("OUTBOX: TTL abgelaufen → no Redelivery", !s4.frames.some((f) => f.id === m3.data.id));
+  check("OUTBOX: the TTL expired → no redelivery", !s4.frames.some((f) => f.id === m3.data.id));
   await s4.close();
   await settle(400);
 
@@ -473,13 +473,13 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const s5 = openStream(OB_UUID, "obx");
   await settle(600);
   const capTexts = s5.frames.map((f) => f.text).filter((t) => /^cap-\d/.test(t));
-  check("OUTBOX: cap 5 — the last 5 stay (oldest drop out)",
+  check("OUTBOX: cap 5 — the last 5 stay, the oldest drop out",
     capTexts.length === 5 && capTexts[0] === "cap-3" && capTexts[4] === "cap-7", capTexts.join(","));
   await s5.close();
   await settle(300);
 
   // 7. Unbekanntes target stays 404 (never connected, no Outbox-Historie).
-  const nf = await post("/msg", { from: "src", to: "niemand-je-gesehen", text: "x" });
+  const nf = await post("/msg", { from: "src", to: "never-seen-before", text: "x" });
   check("OUTBOX: unknown target → 404", nf.status === 404 && nf.data.ok === false);
 
 }
@@ -493,24 +493,24 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 
   // 2. Transition busy: since is updates.
   statusUpsert(dir, "alpha", { state: "busy", since: "t1" });
-  check("STATUS: busy-Transition updates state+since", statusRead(dir).alpha?.state === "busy" && statusRead(dir).alpha?.since === "t1");
+  check("STATUS: a busy transition updates state+since", statusRead(dir).alpha?.state === "busy" && statusRead(dir).alpha?.since === "t1");
 
   // 3. a second agent does NOT overwrite a foreign entry.
   statusUpsert(dir, "beta", { uuid: "u2", pid: 2, startedAt: "t0", state: "idle", since: "t0" });
   check("STATUS: entries coexist", statusRead(dir).alpha?.uuid === "u1" && statusRead(dir).beta?.uuid === "u2");
 
-  // 4. Remove (shutdown) — only eigener Key.
+  // 4. Remove (shutdown) — only the own key.
   statusRemove(dir, "alpha");
-  check("STATUS: remove removes only eigenen entry", statusRead(dir).alpha === undefined && statusRead(dir).beta?.uuid === "u2");
+  check("STATUS: remove removes only the own entry", statusRead(dir).alpha === undefined && statusRead(dir).beta?.uuid === "u2");
 
   // 5. Unbekannten removes: No-op, no Crash.
   statusRemove(dir, "ghost");
-  check("STATUS: No-op for Unbekannte", Object.keys(statusRead(dir)).length === 1);
+  check("STATUS: a no-op for unknown names", Object.keys(statusRead(dir)).length === 1);
 
   // 7. Kaputte file ⇒ empty, no Crash.
   fs.mkdirSync(path.join(dir, ".mux"), { recursive: true });
   fs.writeFileSync(path.join(dir, ".mux", "status.json"), "{kaputt");
-  check("STATUS: kaputte file ⇒ empty", Object.keys(statusRead(dir)).length === 0);
+  check("STATUS: a broken file ⇒ empty", Object.keys(statusRead(dir)).length === 0);
 }
 
 // ─── E2E/Unit: Phase B2 — priority parameter `urgent` ────────────────────
@@ -528,7 +528,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 
   // 1. urgent:false live (target offline) → Frame carries urgent:false in the Outbox.
   const qUrg = await post("/msg", { from: "src", to: "beta", text: "b2-urgent-false", urgent: false });
-  check("URGENT: offline-Park accepts (queued:true)", qUrg.data.ok === true && qUrg.data.queued === true && Array.isArray(qUrg.data.delivered) && qUrg.data.delivered.length === 0);
+  check("URGENT: parking while offline accepts (queued:true)", qUrg.data.ok === true && qUrg.data.queued === true && Array.isArray(qUrg.data.delivered) && qUrg.data.delivered.length === 0);
 
   // 2. Reconnect from beta → redelivery keeps urgent:false (outbox persistence).
   const frames = [];
@@ -546,7 +546,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
           for (const line of raw.split("\n")) if (line.startsWith("data: ")) { try { frames.push(JSON.parse(line.slice(6))); } catch { /* kaputt */ } }
         }
       }
-    } catch { /* abgebrochen */ }
+    } catch { /* cancelled */ }
   })();
   await settle(600);
   const fUrg = frames.find((f) => f.id === qUrg.data.id);
@@ -559,18 +559,18 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     qPlain.data.ok === true && (qPlain.data.queued === true || (Array.isArray(qPlain.data.delivered) && qPlain.data.delivered.length === 1)));
   await settle(300);
   const fPlain = frames.find((f) => f.id === qPlain.data.id);
-  check("URGENT: Frame without field with omitted (Default = JETZT)", !!fPlain && !("urgent" in fPlain));
+  check("URGENT: a frame without the field when omitted (default = now)", !!fPlain && !("urgent" in fPlain));
 
-  // 4. urgent:true explizit → as well NO extra field (identisch zu omitted).
+  // 4. urgent:true explicitly → also NO extra field (same as omitted).
   const qTrue = await post("/msg", { from: "src", to: "beta", text: "b2-true", urgent: true });
   await settle(300);
   const fTrue = frames.find((f) => f.id === qTrue.data.id);
-  check("URGENT: explizites true behaves like omitted", !!fTrue && !("urgent" in fTrue));
+  check("URGENT: an explicit true behaves like omitted", !!fTrue && !("urgent" in fTrue));
   ctrl.abort();
   await reader.catch(() => {});
 
   // 5. Unit: ingestFrame-Wahl — urgent:false → deliverAs:"followUp" + triggerTurn;
-  //    omitted/true → reines triggerTurn (Steering-Verhalten unchanged).
+  //    omitted/true → plain triggerTurn (steering behaviour unchanged).
   const opts = [];
   const spyPi = { sendMessage: (_m, o) => { opts.push(o); return Promise.resolve(); } };
   const me = { uuid: "b2-me", name: "beta" };
@@ -593,20 +593,20 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   fs.mkdirSync(path.join(dir, "sub"), { recursive: true });
   fs.writeFileSync(path.join(dir, "sub", "a.txt"), "A1\nA2\nA3\n");
 
-  // 1. With Bereich → GENAU this Ausschnitt (inclusive), no Nachbarn.
+  // 1. With a range → exactly this slice (inclusive), no neighbours.
   const r1 = expandContextRefs(dir, ["file.txt:10-20"], new Date(2026, 0, 1, 12, 34, 56));
-  check("CTX: Bereich → exakter Ausschnitt",
+  check("CTX: a range → the exact slice",
     r1.includes("line 10") && r1.includes("line 20") && !r1.includes("line 9\n") && !r1.includes("line 21") && r1.includes("── file.txt:10-20 (snapshot 12:34:56) ──"));
 
-  // 2. Without Bereich → Dateianfang, cap 40 Zeilen (line 41 missing).
+  // 2. Without a range → from the start of the file, cap 40 lines (line 41 missing).
   const r2 = expandContextRefs(dir, ["file.txt"]);
-  check("CTX: without Bereich → Dateianfang (cap 40 Zeilen)",
+  check("CTX: without a range → from the start of the file (cap 40 lines)",
     r2.includes("line 1\n") && r2.includes("line 40\n") && !r2.includes("line 41") && r2.includes("truncated"));
 
-  // 3. Pfad-Escape (../ and absolut) → rejected, Referenz stays sichtbar.
-  const r3 = expandContextRefs(dir, ["../geheim.txt", "/etc/passwd"]);
-  check("CTX: Pfad-Escape/absolut → rejected + as Text sichtbar",
-    r3.includes("[context] ../geheim.txt (not embedded:") && r3.includes("[context] /etc/passwd (not embedded:") && !r3.includes("root:"));
+  // 3. Path escape (../ and absolute) → rejected, the reference stays visible.
+  const r3 = expandContextRefs(dir, ["../secret.txt", "/etc/passwd"]);
+  check("CTX: path escape/absolute → rejected + visible as text",
+    r3.includes("[context] ../secret.txt (not embedded:") && r3.includes("[context] /etc/passwd (not embedded:") && !r3.includes("root:"));
 
   // 4. unresolvable → reason visible.
   const r4 = expandContextRefs(dir, ["missing-name.txt"]);
@@ -618,15 +618,15 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("CTX: 4KB-Cap applies (huge line hard-truncated)",
     r5.includes("── riesig.txt") && r5.includes("truncated") && Buffer.byteLength(r5) < 5000);
 
-  // 6. Gesamt-Cap: only 3 voll eingebacken, 4. stays Referenzliste.
+  // 6. Global cap: only 3 embedded in full, the 4th stays in the reference list.
   const r6 = expandContextRefs(dir, ["sub/a.txt", "file.txt:1-5", "file.txt:50-55", "file.txt:60-65"]);
   const blocks = (r6.match(/── /g) || []).length;
-  check("CTX: cap 3 eingebacken, Rest as [context]-Liste",
+  check("CTX: cap 3 embedded, the rest as a [context] list",
     blocks === 3 && r6.includes("[context] file.txt:60-65 (not embedded: cap 3"));
 
-  // 7. Pure + deterministisch: the same Timestamp → identischer Output.
+  // 7. Pure + deterministic: the same timestamp → identical output.
   const t = new Date(2026, 0, 1, 7, 8, 9);
-  check("CTX: pure/deterministisch", expandContextRefs(dir, ["sub/a.txt"], t) === expandContextRefs(dir, ["sub/a.txt"], t));
+  check("CTX: pure/deterministic", expandContextRefs(dir, ["sub/a.txt"], t) === expandContextRefs(dir, ["sub/a.txt"], t));
 
   // 8. Wire: Server transportiert context transparent in Frame + Outbox-Persistenz.
   const post = async (route, body) => {
@@ -636,7 +636,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const settle = (ms) => new Promise((r) => setTimeout(r, ms));
   // s2 (beta, uuid bbbb…) was last connected → known as parkable offline.
   const q = await post("/msg", { from: "src", to: "beta", text: "b3-wire", context: ["file.txt:1-3"] });
-  check("CTX-WIRE: offline-Park with context accepts", q.data.ok === true && q.data.queued === true);
+  check("CTX-WIRE: parking while offline with context accepts", q.data.ok === true && q.data.queued === true);
   const frames = [];
   const ctrl = new AbortController();
   const reader = (async () => {
@@ -652,11 +652,11 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
           for (const line of raw.split("\n")) if (line.startsWith("data: ")) { try { frames.push(JSON.parse(line.slice(6))); } catch { /* kaputt */ } }
         }
       }
-    } catch { /* abgebrochen */ }
+    } catch { /* cancelled */ }
   })();
   await settle(600);
   const f = frames.find((x) => x.id === q.data.id);
-  check("CTX-WIRE: Redelivery keeps context-field", !!f && Array.isArray(f.context) && f.context[0] === "file.txt:1-3");
+  check("CTX-WIRE: redelivery keeps the context field", !!f && Array.isArray(f.context) && f.context[0] === "file.txt:1-3");
   // backwards compatibility: without context ⇒ NO field im Frame.
   const q2 = await post("/msg", { from: "src", to: "beta", text: "b3-without" });
   await settle(300);
@@ -665,7 +665,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   ctrl.abort();
   await reader.catch(() => {});
 
-  // 9. ingestFrame-Einbau: the context block sits BEFORE the reply note in the content.
+  // 9. ingestFrame integration: the context block sits BEFORE the reply note in the content.
   const inbox = [];
   const spyPi = { sendMessage: (m, o) => { inbox.push({ m, o }); return Promise.resolve(); } };
   const st = { active: true, runBusy: false };
@@ -675,16 +675,16 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const c = inbox[0]?.m?.content || "";
   const noteIdx = c.indexOf("(Nobody reads");
   const blockIdx = c.indexOf("── file.txt:3-5 (snapshot");
-  check("CTX-EINBAU: Block before Reply-Note + korrekter Ausschnitt",
+  check("CTX-WIRE: the block before the reply note + the correct slice",
     blockIdx !== -1 && noteIdx !== -1 && blockIdx < noteIdx && c.includes("line 3") && c.includes("line 5") && !c.includes("line 6\n"));
 
   // 10. muxMessageContent without context unchanged (backwards compatible).
   const plain = muxMessageContent({ from: "a", text: "t" });
-  check("CTX-EINBAU: muxMessageContent without Block unchanged",
+  check("CTX-WIRE: muxMessageContent without the block unchanged",
     plain.startsWith("[Message from a]\n\nt\n\n(Nobody reads") && !plain.includes("── "));
 }
 
-// ─── C2: Handoffs (docs/spec-phase-c.md — save/load/list, Task-name-Validierung) ───
+// ─── C2: handoffs (docs/spec-phase-c.md — save/load/list, task name validation) ─
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-ho-"));
 
@@ -693,20 +693,20 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("HO: list without folder → []", Array.isArray(listHandoffs(dir)) && listHandoffs(dir).length === 0);
 
   // 2. save → load Roundtrip (save creates .mux/handoffs/ rekursiv an).
-  const ok = saveHandoff(dir, "alpha", "agent2", "Kern: Server-Routing steht.", { next: "E2E laufen lassen", context: ["src/server.ts:63-70"] });
+  const ok = saveHandoff(dir, "alpha", "agent2", "Core: server routing is done.", { next: "run the E2E", context: ["src/server.ts:63-70"] });
   check("HO: save returns true + creates the folder", ok === true && fs.existsSync(path.join(dir, ".mux", "handoffs", "alpha.md")));
   const content = loadHandoff(dir, "alpha");
   const raw0 = fs.readFileSync(path.join(dir, ".mux", "handoffs", "alpha.md"), "utf8");
-  check("HO: Roundtrip: Summary + Next + Kopf im Content",
-    !!content && content.includes("Kern: Server-Routing steht.") && content.includes("E2E laufen lassen")
+  check("HO: roundtrip: Summary + Next + header in the content",
+    !!content && content.includes("Core: server routing is done.") && content.includes("run the E2E")
     && content.includes("- task: alpha") && /^- from: agent2$/m.test(content) && /^- ts: .+$/m.test(content));
-  check("HO: sections complete (new Key Open-Points)", !!content && content.includes("## Summary") && content.includes("## Next") && content.includes("## Open-Points") && content.includes("## Context") && !content.includes("## Offene-Punkte"));
-  check("HO: file writes neuen Key (no Legacy-Header on disk)", !raw0.includes("## Offene-Punkte") && raw0.includes("## Open-Points"));
+  check("HO: sections complete (the new key Open-Points)", !!content && content.includes("## Summary") && content.includes("## Next") && content.includes("## Open-Points") && content.includes("## Context") && !content.includes("## Offene-Punkte"));
+  check("HO: the file writes the new key (no legacy header on disk)", !raw0.includes("## Offene-Punkte") && raw0.includes("## Open-Points"));
 
-  // 3. Context-Refs stehen WORTGETREU in the file (B3-Referenzen unchanged).
+  // 3. The context refs appear VERBATIM in the file (B3 references unchanged).
   const raw = raw0;
   const ctxSection = raw.split("## Context")[1] || "";
-  check("HO: Context-Refs wortgetreu as Liste", ctxSection.includes("- src/server.ts:63-70"));
+  check("HO: context refs verbatim as a list", ctxSection.includes("- src/server.ts:63-70"));
 
   // 4. Task-name-Escapes are rejected (no Slashes/.., no Absolutpfade).
   for (const bad of ["../evil", "a/b", "..", "", "./x", "/abs/path", "a\\b", "a b", "x".repeat(65)]) {
@@ -714,8 +714,8 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     check(`HO: save '${bad.slice(0, 12)}' rejected`, saveHandoff(dir, bad, "agent2", "s") === false);
     check(`HO: load '${bad.slice(0, 12)}' → null`, loadHandoff(dir, bad) === null);
   }
-  check("HO: legitime names valid", isValidTaskName("c2-handoffs") && isValidTaskName("Task.v2") && isValidTaskName("a_b-c:d"));
-  check("HO: no Escape-Artefakt ausserhalb handoffs/", !fs.existsSync(path.join(dir, "evil.md")) && !fs.existsSync(path.join(os.tmpdir(), "evil.md")));
+  check("HO: legitimate names are valid", isValidTaskName("c2-handoffs") && isValidTaskName("Task.v2") && isValidTaskName("a_b-c:d"));
+  check("HO: no escape artefact outside handoffs/", !fs.existsSync(path.join(dir, "evil.md")) && !fs.existsSync(path.join(os.tmpdir(), "evil.md")));
 
   // 5. save overwrites on purpose — new ts, new content, exactly one file.
   const t1 = "2026-01-01T10:00:00.000Z";
@@ -723,43 +723,43 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   saveHandoff(dir, "beta", "agent2", "Stand 1", { ts: t1 });
   const okOverwrite = saveHandoff(dir, "beta", "agent2", "Stand 2", { ts: t2 });
   const betaRaw = loadHandoff(dir, "beta") || "";
-  check("HO: Overwrite: true + new Stand", okOverwrite === true && betaRaw.includes("Stand 2") && !betaRaw.includes("Stand 1"));
-  check("HO: Overwrite: ts updates", betaRaw.includes(`- ts: ${t2}`) && !betaRaw.includes(t1));
+  check("HO: overwrite: true + a new state", okOverwrite === true && betaRaw.includes("Stand 2") && !betaRaw.includes("Stand 1"));
+  check("HO: overwrite: ts updates", betaRaw.includes(`- ts: ${t2}`) && !betaRaw.includes(t1));
 
   // 6. listHandoffs: only .md, sortiert ascending after ts.
   saveHandoff(dir, "gamma", "agent1", "new", { ts: "2026-01-03T12:00:00.000Z" });
   const rows = listHandoffs(dir);
   check("HO: list = all 3 tasks", rows.length === 3 && ["alpha", "beta", "gamma"].every((t) => rows.some((r) => r.task === t)));
   const tsList = rows.map((r) => r.ts);
-  check("HO: list sortiert after ts", JSON.stringify(tsList) === JSON.stringify([...tsList].sort()));
-  check("HO: list liefert task+from+ts", rows.every((r) => r.task && r.from && r.ts));
+  check("HO: the list is sorted by ts", JSON.stringify(tsList) === JSON.stringify([...tsList].sort()));
+  check("HO: the list returns task+from+ts", rows.every((r) => r.task && r.from && r.ts));
 
   // 7. Dual-Read-Migration: legacy file with Legacy-Header "## Offene-Punkte"
   //    loads correctly and is normalised internally to "## Open-Points".
   const legacy = [
     "# Handoff: legacy-task", "",
     "- task: legacy-task", "- from: altagent", "- ts: 2025-01-01T00:00:00.000Z", "",
-    "## Summary", "", "Altester Stand.", "",
+    "## Summary", "", "Oldest state.", "",
     "## Next", "", "(no)", "",
-    "## Offene-Punkte", "", "- alter offener Punkt", "",
+    "## Offene-Punkte", "", "- old open point", "",
     "## Context", "", "(no)", "",
   ].join("\n");
   fs.mkdirSync(path.join(dir, ".mux", "handoffs"), { recursive: true });
   fs.writeFileSync(path.join(dir, ".mux", "handoffs", "legacy-task.md"), legacy, "utf8");
   const loadedLegacy = loadHandoff(dir, "legacy-task");
-  check("HO: Dual-Read: legacy file loads", loadedLegacy === legacy || !!loadedLegacy);
-  check("HO: Dual-Read: Header normalised on Open-Points", !!loadedLegacy && loadedLegacy.includes("## Open-Points") && !loadedLegacy.includes("## Offene-Punkte"));
-  check("HO: Dual-Read: Body/content stays kept", !!loadedLegacy && loadedLegacy.includes("Altester Stand.") && loadedLegacy.includes("- alter offener Punkt") && /^- from: altagent$/m.test(loadedLegacy));
-  check("HO: Dual-Read: Disk-file unchanged (only Load normalised)", fs.readFileSync(path.join(dir, ".mux", "handoffs", "legacy-task.md"), "utf8") === legacy);
-  check("HO: normalizeHandoffKeys: only Header-line, otherwise no-op",
-    normalizeHandoffKeys("Text ## Offene-Punkte im body text") === "Text ## Offene-Punkte im body text"
+  check("HO: dual read: the legacy file loads", loadedLegacy === legacy || !!loadedLegacy);
+  check("HO: dual read: the header is normalised to Open-Points", !!loadedLegacy && loadedLegacy.includes("## Open-Points") && !loadedLegacy.includes("## Offene-Punkte"));
+  check("HO: dual read: the body/content is kept", !!loadedLegacy && loadedLegacy.includes("Oldest state.") && loadedLegacy.includes("- old open point") && /^- from: altagent$/m.test(loadedLegacy));
+  check("HO: dual read: the file on disk is unchanged (only loading normalises)", fs.readFileSync(path.join(dir, ".mux", "handoffs", "legacy-task.md"), "utf8") === legacy);
+  check("HO: normalizeHandoffKeys: only the header line, otherwise a no-op",
+    normalizeHandoffKeys("Text ## Offene-Punkte in body text") === "Text ## Offene-Punkte in body text"
     && normalizeHandoffKeys("## Offene-Punkte\nx") === "## Open-Points\nx");
   const rowsAfter = listHandoffs(dir);
-  check("HO: Dual-Read: list still korrekt (4 tasks, Legacy with Meta)",
+  check("HO: dual read: the list is still correct (4 tasks, legacy with meta)",
     rowsAfter.length === 4 && rowsAfter.some((r) => r.task === "legacy-task" && r.from === "altagent"));
 }
 
-// ─── Unit/E2E: Phase C1 — Rooms (Membership + Client-Expansion + Fanout) ───
+// ─── unit/E2E: phase C1 — rooms (membership + client expansion + fanout) ───
 {
   const settle = (ms) => new Promise((r) => setTimeout(r, ms));
   const dirR = fs.mkdtempSync(path.join(os.tmpdir(), "mux-rooms-"));
@@ -770,15 +770,15 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 
   // 1. Auto-Join: writes, deduppt, skips invalid names.
   joinRooms(dirR, "agentX", ["rr-test", "../evil", "", "a/b", null]);
-  joinRooms(dirR, "agentX", ["rr-test"]); // zweiter Lauf → dedup
+  joinRooms(dirR, "agentX", ["rr-test"]); // second run → dedup
   const f1 = path.join(dirR, ".mux", "rooms", "rr-test.json");
-  check("ROOMS-JOIN: writes member + deduppt + filtert invalid",
+  check("ROOMS-JOIN: writes the member + dedupes + filters invalid names",
     fs.existsSync(f1) && JSON.parse(fs.readFileSync(f1, "utf8")).members.length === 1 && JSON.parse(fs.readFileSync(f1, "utf8")).members[0] === "agentX");
   check("ROOMS-JOIN: no file for invalid names", !fs.existsSync(path.join(dirR, ".mux", "rooms", "evil.json")) && !fs.existsSync(path.join(dirR, ".mux", "rooms", "a.json")));
 
   // 2. Expansion: Selbst raus; Unbekannter Raum → error.
   const exp1 = expandRoomTarget(dirR, "rr-test", "agentX");
-  check("ROOMS-EXPAND: leerer Raum (only Selbst) → error, no sinnloses Fanout", exp1.ok === false, JSON.stringify(exp1));
+  check("ROOMS-EXPAND: an empty room (only itself) → an error, no pointless fanout", exp1.ok === false, JSON.stringify(exp1));
   joinRooms(dirR, "rm-a", ["rm-a", "rm-b"]); // rm-b existiert not as Prozess — only for Unknown-Test irrelevant
   const exp2 = expandRoomTarget(dirR, "missing-name", "jemand");
   check("ROOMS-EXPAND: unknown room → error", exp2.ok === false && /unknown room/.test(exp2.error), JSON.stringify(exp2));
@@ -804,7 +804,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
             for (const line of raw.split("\n")) if (line.startsWith("data: ")) { try { frames.push(JSON.parse(line.slice(6))); } catch { /* kaputt */ } }
           }
         }
-      } catch { /* abgebrochen */ }
+      } catch { /* cancelled */ }
     })();
     return { frames, close: () => { ctrl.abort(); return done; } };
   };
@@ -818,7 +818,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const fB = sB.frames.find((x) => x.id === fan.data.id);
   check("ROOMS-E2E: Fanout reaches all members (one msg id)",
     fan.data.ok === true && fan.data.delivered.length === 2 && !!fA && !!fB && fA.id === fB.id);
-  check("ROOMS-E2E: Frame carries room-field + to=#room", !!fA && fA.room === "rr-test" && fA.to === "#rr-test" && fA.text === "room-hallo");
+  check("ROOMS-E2E: the frame carries the room field + to=#room", !!fA && fA.room === "rr-test" && fA.to === "#rr-test" && fA.text === "room-hallo");
 
   // 4. Offline-member → queued (Outbox) → Redelivery keeps room.
   const sC = openStream(U.c, "rm-c");
@@ -830,7 +830,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const sC2 = openStream(U.c, "rm-c");
   await settle(600);
   const fC = sC2.frames.find((x) => x.id === q.data.id);
-  check("ROOMS-E2E: Redelivery keeps room (selbe id)", !!fC && fC.room === "rr-test" && fC.queued === true);
+  check("ROOMS-E2E: redelivery keeps the room (the same id)", !!fC && fC.room === "rr-test" && fC.queued === true);
 
   // 5. Space-Filter applies with targets: foreign Space → not reachable.
   const spOwn = computeSpaceId(fs.mkdtempSync(path.join(os.tmpdir(), "mux-rooms-own-")));
@@ -838,7 +838,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const sF = openStream(U.f, "rm-f", `&space=${encodeURIComponent(spForeign)}`);
   await settle(500);
   const blocked = await post("/msg", { from: "rm-sender", to: "#x", text: "must-not", targets: ["rm-f"], space: spOwn });
-  check("ROOMS-E2E: Space-Filter with targets (foreign Space → 404)", blocked.status === 404 && blocked.data.ok === false);
+  check("ROOMS-E2E: the space filter with targets (a foreign space → 404)", blocked.status === 404 && blocked.data.ok === false);
   await sF.close(); await sA.close(); await sB.close(); await sC2.close();
   await settle(300);
 
@@ -849,7 +849,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const sess = { uuid: "c1-unit-uuid", name: "rm-a", cwd: dirR };
   ingestFrame(`data: ${JSON.stringify({ id: "c1r1", ts: "t", from: "rm-sender", to: "#rr-test", text: "x", room: "rr-test" })}\n\n`, spyPi, st, sess);
   ingestFrame(`data: ${JSON.stringify({ id: "c1r2", ts: "t", from: "rm-sender", to: "rm-a", text: "y" })}\n\n`, spyPi, st, sess);
-  check("ROOMS-RENDER: room im details (Renderer can ✉#room zeigen)", inbox[0]?.m?.details?.room === "rr-test" && !("room" in (inbox[1]?.m?.details || {})));
+  check("ROOMS-RENDER: the room in the details (the renderer can show ✉#room)", inbox[0]?.m?.details?.room === "rr-test" && !("room" in (inbox[1]?.m?.details || {})));
 
   // 7. backwards compatibility: paths without #/targets unchanged — Frame without room.
   const sA2 = openStream(U.a, "rm-a");
@@ -857,7 +857,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const plain = await post("/msg", { from: "rm-sender", to: "rm-a", text: "no-room" });
   await settle(300);
   const fPlain = sA2.frames.find((x) => x.text === "no-room");
-  check("ROOMS-KOMPAT: normal delivery stays (queued:false, one delivered, no room-field)",
+  check("ROOMS-KOMPAT: normal delivery stays (queued:false, one delivered, no room field)",
     plain.data.ok === true && plain.data.queued === false && Array.isArray(plain.data.delivered) && plain.data.delivered.length === 1 && !!fPlain && !("room" in fPlain) && !("targets" in fPlain));
   await sA2.close();
   await settle(200);
@@ -879,15 +879,15 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 
   // 1. Parse: the skills: list like tools:/rooms:.
   const defS = parseAgentDef(["Name: sk", "skills:", "  - web-research", "  - ../shared/pdf-tools"].join("\n"));
-  check("SKILLS: parse reads skills:-Liste", Array.isArray(defS.skills) && defS.skills.length === 2 && defS.skills[0] === "web-research");
-  check("SKILLS: Empty-Check erkennt skills-only Def", loadAgentDef(writeTempFile(defFile, "skills:\n  - x\n")) !== null);
+  check("SKILLS: parse reads the skills: list", Array.isArray(defS.skills) && defS.skills.length === 2 && defS.skills[0] === "web-research");
+  check("SKILLS: the empty check recognises a skills-only def", loadAgentDef(writeTempFile(defFile, "skills:\n  - x\n")) !== null);
 
   // 2. resolveSkillPath — all four paths:
-  check("SKILLS: absolut → unchanged", resolveSkillPath(defFile, cwd, absDir) === absDir);
+  check("SKILLS: absolute → unchanged", resolveSkillPath(defFile, cwd, absDir) === absDir);
   check("SKILLS: name → <def-dir>/skills/<name>", resolveSkillPath(defFile, cwd, "web-research") === path.join(defDir, "skills", "web-research"));
-  check("SKILLS: relativer Pfad → relativ to the def-dir", resolveSkillPath(defFile, cwd, "../shared/pdf-tools") === path.join(dir, "shared", "pdf-tools"));
-  check("SKILLS: .pi/skills-Fallback (basename)", resolveSkillPath(defFile, cwd, "fallback-skill") === path.join(cwd, ".pi", "skills", "fallback-skill"));
-  check("SKILLS: fehlend → weggelassen (null, no Throw)", resolveSkillPath(defFile, cwd, "missing-name") === null && resolveSkillPath(defFile, cwd, "") === null);
+  check("SKILLS: a relative path → relative to the def dir", resolveSkillPath(defFile, cwd, "../shared/pdf-tools") === path.join(dir, "shared", "pdf-tools"));
+  check("SKILLS: the .pi/skills fallback (basename)", resolveSkillPath(defFile, cwd, "fallback-skill") === path.join(cwd, ".pi", "skills", "fallback-skill"));
+  check("SKILLS: missing → omitted (null, no throw)", resolveSkillPath(defFile, cwd, "missing-name") === null && resolveSkillPath(defFile, cwd, "") === null);
 
   // 3. resources_discover semantics (handler logic mirrored, since index.ts
   //    is not importable by pi): only skillPaths if skills are set, never throw.
@@ -898,9 +898,9 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     } catch { return { skillPaths: [] }; }
   };
   check("SKILLS: discover without skills → empty", discover({ name: "x" }, null).skillPaths.length === 0);
-  check("SKILLS: discover liefert matched paths",
+  check("SKILLS: discover returns the matched paths",
     discover(defS, defFile).skillPaths.length === 2 && discover(defS, defFile).skillPaths[0] === path.join(defDir, "skills", "web-research"));
-  check("SKILLS: discover never throws (kaputte source → all References fehlen)", discover(defS, "/nonexistent-x/agent.yaml").skillPaths.length === 0);
+  check("SKILLS: discover never throws (broken source → all references missing)", discover(defS, "/nonexistent-x/agent.yaml").skillPaths.length === 0);
 }
 
 // helper: temp def file for parse checks (skills-only must count as content)
@@ -921,15 +921,15 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
 
   // 1. Parse: the prompts: list like skills:/tools:.
   const defP = parseAgentDef(["Name: pr", "prompts:", "  - review", "  - ../shared/lint"].join("\n"));
-  check("PROMPTS: parse reads prompts:-Liste", Array.isArray(defP.prompts) && defP.prompts.length === 2 && defP.prompts[0] === "review");
-  check("PROMPTS: Empty-Check erkennt prompts-only Def", loadAgentDef(writeTempFile(defFile, "prompts:\n  - x\n")) !== null);
+  check("PROMPTS: parse reads the prompts: list", Array.isArray(defP.prompts) && defP.prompts.length === 2 && defP.prompts[0] === "review");
+  check("PROMPTS: the empty check recognises a prompts-only def", loadAgentDef(writeTempFile(defFile, "prompts:\n  - x\n")) !== null);
 
-  // 2. resolvePromptPath — all paths + fehlend:
-  check("PROMPTS: absolut → unchanged", resolvePromptPath(defFile, cwd, absDir) === absDir);
+  // 2. resolvePromptPath — all paths + missing:
+  check("PROMPTS: absolute → unchanged", resolvePromptPath(defFile, cwd, absDir) === absDir);
   check("PROMPTS: name → <def-dir>/prompts/<name>", resolvePromptPath(defFile, cwd, "review") === path.join(defDir, "prompts", "review"));
-  check("PROMPTS: relativer Pfad → relativ to the def-dir", resolvePromptPath(defFile, cwd, "../shared/lint") === path.join(dir, "shared", "lint"));
-  check("PROMPTS: .pi/prompts-Fallback (basename)", resolvePromptPath(defFile, cwd, "fallback-prompt") === path.join(cwd, ".pi", "prompts", "fallback-prompt"));
-  check("PROMPTS: fehlend → weggelassen (null, no Throw)", resolvePromptPath(defFile, cwd, "missing-name") === null && resolvePromptPath(defFile, cwd, "") === null);
+  check("PROMPTS: a relative path → relative to the def dir", resolvePromptPath(defFile, cwd, "../shared/lint") === path.join(dir, "shared", "lint"));
+  check("PROMPTS: the .pi/prompts fallback (basename)", resolvePromptPath(defFile, cwd, "fallback-prompt") === path.join(cwd, ".pi", "prompts", "fallback-prompt"));
+  check("PROMPTS: missing → omitted (null, no throw)", resolvePromptPath(defFile, cwd, "missing-name") === null && resolvePromptPath(defFile, cwd, "") === null);
 
   // 3. discover semantics (handler logic mirrored as in the SKILLS check):
   //    promptPaths only if prompts set; skillPaths UNAFFECTED; never werfen.
@@ -945,10 +945,10 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   check("PROMPTS: discover without prompts → promptPaths empty, skillPaths unchanged",
     discover({ skills: ["web-research"] }, defFile).promptPaths.length === 0);
   const both = discover({ skills: ["web-research"], prompts: ["review"] }, defFile);
-  check("PROMPTS: discover liefert both Arrays nebeneinander",
+  check("PROMPTS: discover returns both arrays side by side",
     both.skillPaths.length === 1 && both.skillPaths[0] === path.join(defDir, "skills", "web-research")
     && both.promptPaths.length === 1 && both.promptPaths[0] === path.join(defDir, "prompts", "review"));
-  check("PROMPTS: discover never throws (kaputte source → both empty)",
+  check("PROMPTS: discover never throws (broken source → both empty)",
     discover(defP, "/nonexistent-x/agent.yaml").promptPaths.length === 0);
 }
 
@@ -956,9 +956,9 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
 {
   // 1. Parse: the mcp: list like skills:/tools:.
   const defM = parseAgentDef(["Name: mc", "mcp:", "  - jira", "  - filesystem"].join("\n"));
-  check("MCP: parse reads mcp:-Liste", Array.isArray(defM.mcp) && defM.mcp.length === 2 && defM.mcp[0] === "jira");
+  check("MCP: parse reads the mcp: list", Array.isArray(defM.mcp) && defM.mcp.length === 2 && defM.mcp[0] === "jira");
   const dirM = fs.mkdtempSync(path.join(os.tmpdir(), "mux-mcp-"));
-  check("MCP: Empty-Check erkennt mcp-only Def", loadAgentDef(writeTempFile(path.join(dirM, "d.yaml"), "mcp:\n  - x\n")) !== null);
+  check("MCP: the empty check recognises an mcp-only def", loadAgentDef(writeTempFile(path.join(dirM, "d.yaml"), "mcp:\n  - x\n")) !== null);
 
   // 2. resolveMcpConfigs (now uses parseMcpYaml) — found / missing / invalid / only-named.
   const yamlCfg = [
@@ -974,14 +974,14 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
     "    command: nope",
   ].join("\n");
   const got = resolveMcpConfigs(yamlCfg, ["jira", "filesystem"]);
-  check("MCP: gefundenen names → config (from YAML)", got.jira?.url === "https://mcp.example.com/jira" && got.filesystem?.command === "npx"
+  check("MCP: the found names → config (from YAML)", got.jira?.url === "https://mcp.example.com/jira" && got.filesystem?.command === "npx"
     && Array.isArray(got.filesystem.args) && got.filesystem.args[0] === "-y");
-  check("MCP: only named Names (unrelated stays outside)", !("unrelated" in got) && Object.keys(got).length === 2);
+  check("MCP: only the named ones (an unrelated one stays out)", !("unrelated" in got) && Object.keys(got).length === 2);
   const missing = resolveMcpConfigs(yamlCfg, ["missing-name", ""]);
-  check("MCP: fehlender name/empty → skipped, no entry", Object.keys(missing).length === 0);
-  check("MCP: invalid YAML → empty, no Throw", Object.keys(resolveMcpConfigs("mcpServers: [", ["jira"])).length === 0);
-  check("MCP: fehlende file (leerer Text) → empty, no Throw", Object.keys(resolveMcpConfigs("", ["jira"])).length === 0);
-  check("MCP: mcpServers missing/not-Objekt → empty", Object.keys(resolveMcpConfigs("command: npx\n", ["jira"])).length === 0);
+  check("MCP: a missing name/empty → skipped, no entry", Object.keys(missing).length === 0);
+  check("MCP: invalid YAML → empty, no throw", Object.keys(resolveMcpConfigs("mcpServers: [", ["jira"])).length === 0);
+  check("MCP: a missing file (empty text) → empty, no throw", Object.keys(resolveMcpConfigs("", ["jira"])).length === 0);
+  check("MCP: mcpServers missing/not an object → empty", Object.keys(resolveMcpConfigs("command: npx\n", ["jira"])).length === 0);
 }
 
 // ─── Unit: parseMcpYaml (focused YAML parser — the risky part, tested thoroughly) ─
@@ -1005,38 +1005,38 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   const doc = parseMcpYaml(example);
   const j = doc.mcpServers?.jira;
   const f = doc.mcpServers?.filesystem;
-  check("YAML: example-Baum korrekt (nested url/headers/args/env)",
+  check("YAML: the example tree is correct (nested url/headers/args/env)",
     j?.url === "https://mcp.example.com/jira"
     && j?.headers?.Authorization === "Bearer token"
     && f?.command === "npx"
     && Array.isArray(f?.args) && f.args.length === 3 && f.args[2] === "."
     && f?.env?.HOME === "/tmp", JSON.stringify(doc));
-  check("YAML: Quote abgeschliffen (args[1])", f?.args?.[1] === "@modelcontextprotocol/server-filesystem");
+  check("YAML: quotes stripped (args[1])", f?.args?.[1] === "@modelcontextprotocol/server-filesystem");
 
-  // 2. Kommentare + Leerzeilen ignoriert (so with Indent).
+  // 2. Comments + blank lines ignored (also with indentation).
   const commented = [
-    "# Kopfkommentar",
+  "# header comment",
     "mcpServers:",
-    "  # Ein server folgt",
+    "  # a server follows",
     "",
     "  jira:",
-    "    url: https://x.example/x   # after-value kommentarzeile NOT supportet → stays im value?",
+    "    url: https://x.example/x   # an after-value comment line is NOT supported → stays in the value?",
     "",
     "    command: npx",
   ].join("\n");
   const cdoc = parseMcpYaml(commented);
-  check("YAML: Full-Line-Kommentare/Leerzeilen ignoriert",
+  check("YAML: full-line comments/blank lines ignored",
     cdoc.mcpServers?.jira?.url?.startsWith("https://x.example/x") === true && cdoc.mcpServers?.jira?.command === "npx",
     JSON.stringify(cdoc));
 
   // 3. URL with "://" → only ERSTER ": " trennt.
   const urlDoc = parseMcpYaml("mcpServers:\n  s:\n    url: https://mcp.example.com:8443/path?a=1\n");
-  check("YAML: URL with :// stays intakt", urlDoc.mcpServers?.s?.url === "https://mcp.example.com:8443/path?a=1", JSON.stringify(urlDoc));
+  check("YAML: a URL with :// stays intact", urlDoc.mcpServers?.s?.url === "https://mcp.example.com:8443/path?a=1", JSON.stringify(urlDoc));
 
-  // 4. Quotes abgeschliffen; bool/number-Koercion.
+  // 4. Quotes stripped; bool/number coercion.
   const coerced = parseMcpYaml("mcpServers:\n  s:\n    a: \"quoted\"\n    b: 'single'\n    t: true\n    f: false\n    n: 42\n    fl: 3.5\n    plain: hallo\n");
   const cs = coerced.mcpServers?.s;
-  check("YAML: quotes + bool/number-Koercion",
+  check("YAML: quotes + bool/number coercion",
     cs?.a === "quoted" && cs?.b === "single" && cs?.t === true && cs?.f === false && cs?.n === 42 && cs?.fl === 3.5 && cs?.plain === "hallo",
     JSON.stringify(coerced));
 
@@ -1045,23 +1045,23 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
     parseMcpYaml("mcpServers: ["),
     parseMcpYaml("\ttab: ja"),
     parseMcpYaml(""),
-    parseMcpYaml("kompletter Mist\n!!! ###"),
+  parseMcpYaml("total nonsense\n!!! ###"),
     parseMcpYaml("mcpServers: no-map"),
     parseMcpYaml(null),
   ];
-  check("YAML: never throws (kaputt/tab/empty/null → valid Objekt)",
+  check("YAML: never throws (broken/tab/empty/null → a valid object)",
     noThrow.every((d) => d && typeof d === "object" && d.mcpServers && typeof d.mcpServers === "object"));
 
 // 6. A list may sit at key level (YAML convention) and in map form?
   const listAtKey = parseMcpYaml("mcpServers:\n  s:\n    args:\n    - a\n    - b\n");
-  check("YAML: Block-Liste on Key-level (args with s)", Array.isArray(listAtKey.mcpServers?.s?.args) && listAtKey.mcpServers.s.args[1] === "b",
+  check("YAML: a block list at key level (args with s)", Array.isArray(listAtKey.mcpServers?.s?.args) && listAtKey.mcpServers.s.args[1] === "b",
     JSON.stringify(listAtKey));
 }
 
 // ─── Unit: telegram_send (Registrierungs-Gate + Send-Struktur) ────────────────
 {
   // Minimaler TypeBox-Stub for the Registrierungs-Anatomy (telegram.ts
-  // nutzt Type?.Object / Type.String — no echtes typebox needed).
+// uses Type?.Object / Type.String — no real typebox needed).
   const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
   const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
   const T = "SECRETTOKEN42";
@@ -1075,23 +1075,23 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   delete process.env.TELEGRAM_CHAT_ID;
   const piNoCfg = mkPi();
   registerTelegramTools(piNoCfg, TypeStub);
-  check("TELEGRAM: without Token/Chat-ID → not registriert", !piNoCfg.tools.telegram_send);
+  check("TELEGRAM: without a token/chat id → not registered", !piNoCfg.tools.telegram_send);
 
   // 2. Token only (no chat id) → registered NOW (First-Chat-Fix):
   //    Pairing funktioniert without target-Chat; send/invite melden erst with the Call.
   process.env.TELEGRAM_BOT_TOKEN = T;
   const piHalfCfg = mkPi();
   registerTelegramTools(piHalfCfg, TypeStub);
-  check("TELEGRAM: only Token → registriert (First-Chat-Fix)", !!piHalfCfg.tools.telegram_send && !!piHalfCfg.tools.telegram_pairing_start);
+  check("TELEGRAM: only a token → registered (first-chat fix)", !!piHalfCfg.tools.telegram_send && !!piHalfCfg.tools.telegram_pairing_start);
 
   // 3. both set → registriert (the schema has a text parameter).
   process.env.TELEGRAM_CHAT_ID = "-100123";
   const piCfg = mkPi();
   registerTelegramTools(piCfg, TypeStub);
-  check("TELEGRAM: with Token+Chat-ID → registriert (Schema text)",
+  check("TELEGRAM: with a token + chat id → registered (text schema)",
     !!piCfg.tools.telegram_send && piCfg.tools.telegram_send.parameters?.text?.type === "string");
 
-  // 4. sendTelegramMessage — Call-Form (fetch gemockt): URL + Body + Timeout.
+  // 4. sendTelegramMessage — call form (fetch mocked): URL + body + timeout.
   const realFetch = globalThis.fetch;
   let seenUrl = "";
   let seenBody = "";
@@ -1104,7 +1104,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   };
   const okRes = await sendTelegramMessage(T, "-100123", "hello world");
   const bodyObj = JSON.parse(seenBody);
-  check("TELEGRAM: sendMessage-Call-Form (URL/Body)",
+  check("TELEGRAM: the sendMessage call form (URL/body)",
     seenUrl === `https://api.telegram.org/bot${T}/sendMessage`
     && bodyObj.chat_id === "-100123" && bodyObj.text === "hello world"
     && okRes?.ok === true && okRes?.result?.message_id === 77);
@@ -1113,22 +1113,22 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   // 5. API-error → {ok:false} with description; Token NOT im Fehlerstring.
   globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ ok: false, description: "Unauthorized" }) });
   const errRes = await sendTelegramMessage(T, "-100123", "x");
-  check("TELEGRAM: API-error → ok:false + description, no Token-Leak",
+  check("TELEGRAM: an API error → ok:false + description, no token leak",
     errRes?.ok === false && /401/.test(errRes.error) && /Unauthorized/.test(errRes.error) && !errRes.error.includes(T));
 
-  // 6. Netzwerk-error with Token in the Message → redigiert.
+  // 6. A network error with the token in the message → redacted.
   globalThis.fetch = async () => { throw new Error(`connect ECONNREFUSED https://api.telegram.org/bot${T}/x`); };
   const netRes = await sendTelegramMessage(T, "-100123", "x");
-  check("TELEGRAM: error-Message redigiert Token", netRes?.ok === false && !String(netRes.error).includes(T) && /\[redacted\]/.test(netRes.error));
+  check("TELEGRAM: an error message redacts the token", netRes?.ok === false && !String(netRes.error).includes(T) && /\[redacted\]/.test(netRes.error));
 
   // 7. execute-Pfad over registriertes Tool: Erfolg → message_id in details.
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, result: { message_id: 5 } }) });
   const okTool = await piCfg.tools.telegram_send.execute("t1", { text: "hi" });
-  check("TELEGRAM: execute Erfolg → details.message_id", okTool.details?.ok === true && okTool.details?.message_id === 5);
-  // 8. execute-Pfad error → Fehlermeldung im content, no Token.
+  check("TELEGRAM: a successful execute → details.message_id", okTool.details?.ok === true && okTool.details?.message_id === 5);
+  // 8. An error on the execute path → the error message in the content, no token.
   globalThis.fetch = async () => ({ ok: false, status: 500, json: async () => ({ ok: false, description: "boom" }) });
   const errTool = await piCfg.tools.telegram_send.execute("t2", { text: "hi" });
-  check("TELEGRAM: execute error → content with message, no Token",
+  check("TELEGRAM: an execute error → the content carries the message, no token",
     /Telegram send failed/.test(errTool.content[0].text) && /boom/.test(errTool.content[0].text) && !errTool.content[0].text.includes(T));
 
   // Restore
@@ -1138,10 +1138,10 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   if (savedEnv.group === undefined) delete process.env.TELEGRAM_GROUP_MODE; else process.env.TELEGRAM_GROUP_MODE = savedEnv.group;
 }
 
-// ─── Unit: Kontextauslastung (Spec Phase 1 — Publishing + list_agents-Anzeige) ─
-// Seam-Tests: readContextUsage (Stub-ctx) + statusUpsert/usage-field +
-// list_agents-Display over registerTalk. index.ts selbst is not standalone
-// importierbar (pi/typebox) — the Verdrahtung is there zeilenweise gespiegelt.
+// ─── unit: context usage (spec phase 1 — publishing + list_agents display) ──
+// Seam tests: readContextUsage (stub ctx) + statusUpsert/usage field +
+// the list_agents display via registerTalk. index.ts itself is not standalone
+// importable (pi/typebox) — the wiring is mirrored line by line there.
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-usage-"));
   const now = new Date();
@@ -1158,15 +1158,15 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   // 2. readContextUsage null (unklar/wertlos/wirft) ⇒ NO Patch written.
   statusUpsert(dir, "self2", { uuid: "u2", pid: 2, state: "idle", since: "t0" });
   const before2 = JSON.stringify(statusRead(dir).self2);
-  const badCtxs = [null, undefined, {}, { getContextUsage: () => null }, { getContextUsage: () => { throw new Error("boom"); } }, { getContextUsage: () => ({ tokens: 5 }) }]; // letztes: no contextWindow ⇒ null
+  const badCtxs = [null, undefined, {}, { getContextUsage: () => null }, { getContextUsage: () => { throw new Error("boom"); } }, { getContextUsage: () => ({ tokens: 5 }) }]; // last one: no contextWindow ⇒ null
   for (const bad of badCtxs) { const m = readContextUsage(bad); if (m) statusUpsert(dir, "self2", { usage: m }); }
-  check("USAGE: null/throw/kein-Fenster ⇒ no kaputter Patch", JSON.stringify(statusRead(dir).self2) === before2);
+  check("USAGE: null/throw/no window ⇒ no broken patch", JSON.stringify(statusRead(dir).self2) === before2);
 
-  // 3. Format-Helper (Anzeige-String for list_agents).
+  // 3. Format helper (the display string for list_agents).
   check("USAGE: formatContextUsage → '8.5% · 44.5k/524k tokens'", formatContextUsage(freshUsage) === "8.5% · 44.5k/524k tokens");
-  check("USAGE: formatContextUsage empty with tokens+percent null (after compaction)", formatContextUsage({ tokens: null, contextWindow: 524288, percent: null, at: now.toISOString() }) === "");
+  check("USAGE: formatContextUsage is empty when tokens+percent are null (after a compaction)", formatContextUsage({ tokens: null, contextWindow: 524288, percent: null, at: now.toISOString() }) === "");
 
-  // 4. list_agents-Display: fresh Peer bekommt [ctx …], stale/fehlend/empty gone.
+  // 4. list_agents display: a fresh peer gets [ctx …], stale/missing/empty are gone.
   statusUpsert(dir, "alpha", { uuid: "ua", pid: 11, space: "sp-x", startedAt: "t0", state: "busy", since: "t1", usage: freshUsage });
   statusUpsert(dir, "beta", { uuid: "ub", pid: 12, space: "sp-x", startedAt: "t0", state: "idle", since: "t0", usage: { ...freshUsage, at: new Date(now.getTime() - 20 * 60 * 1000).toISOString() } }); // >15 min ⇒ stale
   statusUpsert(dir, "gamma", { uuid: "ug", pid: 13, space: "sp-x", startedAt: "t0", state: "idle", since: "t0" }); // old Format: no usage-field
@@ -1183,34 +1183,34 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
 
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => ({ json: async () => ({ sessions: [
-    { uuid: "u-self", name: "self", pid: process.pid, space: "sp-x" }, // selbst → ausgeschlossen
+    { uuid: "u-self", name: "self", pid: process.pid, space: "sp-x" }, // self → excluded
     { uuid: "ua", name: "alpha", pid: 11, space: "sp-x" },
     { uuid: "ub", name: "beta", pid: 12, space: "sp-x" },
     { uuid: "ug", name: "gamma", pid: 13, space: "sp-x" },
     { uuid: "ud", name: "delta", pid: 14, space: "sp-x" },
     { uuid: "ue", name: "epsilon", pid: 16, space: "sp-x" },
     { uuid: "uz", name: "zeta", pid: 17, space: "sp-x" },
-    { uuid: "uo", name: "outsider", pid: 15, space: "sp-other" }, // fremder Space → gefiltert
+    { uuid: "uo", name: "outsider", pid: 15, space: "sp-other" }, // foreign space → filtered out
   ] }) });
   let res;
   try { res = await tools.list_agents.execute("t1", {}); } finally { globalThis.fetch = realFetch; }
   const out = res.content[0].text;
   const lineOf = (name) => out.split("\n").find((l) => l.startsWith(`- ${name} `)) ?? "";
-  check("USAGE: fresh Peer → [ctx 8.5% · 44.5k/524k tokens]", lineOf("alpha").includes("[ctx 8.5% · 44.5k/524k tokens]"));
-  check("USAGE: busy/since stays with the frischen Peer kept", /\[busy since /.test(lineOf("alpha")));
+  check("USAGE: a fresh peer → [ctx 8.5% · 44.5k/524k tokens]", lineOf("alpha").includes("[ctx 8.5% · 44.5k/524k tokens]"));
+  check("USAGE: busy/since stays for the fresh peer", /\[busy since /.test(lineOf("alpha")));
   check("USAGE: stale (>15 min) → last known value WITH · stale", lineOf("beta").includes("[ctx 8.5% · 44.5k/524k tokens · stale]"));
-  check("USAGE: fehlendes usage-field (alter Peer) → line without [ctx]", lineOf("gamma").includes("gamma") && !lineOf("gamma").includes("[ctx"));
-  check("USAGE: empty values (tokens/percent null) → weggelassen", lineOf("delta").includes("delta") && !lineOf("delta").includes("[ctx"));
-  check("USAGE: invalid (contextWindow 0) → weggelassen", lineOf("zeta").includes("zeta") && !lineOf("zeta").includes("[ctx"));
-  check("USAGE: very alter value → last known value · stale",
+  check("USAGE: a missing usage field (an old peer) → a line without [ctx]", lineOf("gamma").includes("gamma") && !lineOf("gamma").includes("[ctx"));
+  check("USAGE: empty values (tokens/percent null) → omitted", lineOf("delta").includes("delta") && !lineOf("delta").includes("[ctx"));
+  check("USAGE: invalid (contextWindow 0) → omitted", lineOf("zeta").includes("zeta") && !lineOf("zeta").includes("[ctx"));
+  check("USAGE: a very old value → the last known value · stale",
     lineOf("epsilon").includes("[ctx 0.2% · 1.2k/524k tokens · stale]"));
-  // No NaN/undefined-garbage values in IRGENDEINER ctx-Anzeige (age() nutzt eigene
-  // Fixtures-Timestamps and is here not Gegenstand).
+  // No NaN/undefined garbage in ANY ctx display (age() uses its own fixture
+  // timestamps and is not part of this check).
   const ctxParts = out.match(/\[ctx [^\]]*\]/g) ?? [];
-  check("USAGE: ctx-Anzeigen present and NaN-/undefined-frei",
+  check("USAGE: ctx displays present and free of NaN/undefined",
     ctxParts.length === 3 && ctxParts.every((p) => !/NaN|undefined|null/.test(p)));
-  check("USAGE: fremder Space not gelistet", !out.includes("outsider"));
-  check("USAGE: Tool-Beschreibung mentions ctx-Anzeige", /\[ctx /.test(String(tools.list_agents.description)));
+  check("USAGE: a foreign space is not listed", !out.includes("outsider"));
+  check("USAGE: the tool description mentions the ctx display", /\[ctx /.test(String(tools.list_agents.description)));
 }
 
 console.log(failures === 0 ? "\nALL TESTS PASSED" : `\n${failures} TEST(S) FAILED`);

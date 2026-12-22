@@ -68,7 +68,7 @@ lines.push(...(ctx.length ? ctx.map((x) => `- ${String(x).trim()}`) : ["(none)"]
 /**
  * Store a handoff as markdown. Deliberately overwrites an existing file
  * (new ts = new state). Never throws: an invalid task name or
- * FS-Fehler ⇒ false.
+ * A filesystem error ⇒ false.
  */
 export function saveHandoff(cwd: string, task: string, from: string, summary: string, opts?: { next?: string; context?: string[]; offene?: string[]; ts?: string }): boolean {
   const p = handoffPath(cwd, task);

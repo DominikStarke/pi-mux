@@ -220,7 +220,7 @@ export async function checkGroupMembership(token: string, chatId: string): Promi
     const r = await tgApi(token, "getChatMember", { chat_id: chatId, user_id: botId });
     if (!r?.ok) return { ok: false, member: false, error: String(r?.error ?? "getChatMember failed") };
     const status = String(r?.result?.status ?? "");
-    if (!status) return { ok: false, member: false, error: "getChatMember lieferte keinen Status" };
+    if (!status) return { ok: false, member: false, error: "getChatMember returned no status" };
     return { ok: true, member: status !== "left" && status !== "kicked" };
   } catch (e: any) {
     return { ok: false, member: false, error: String(e?.message ?? e) };
@@ -240,7 +240,7 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   membershipCheck?: (token: string, chatId: string) => Promise<{ ok: boolean; member: boolean; error?: string }>;
   space?: string;
   dir?: string;
-  /** Test-Seams (Review): Schreibfehler injizieren + Registry-Nebeneffekte. */
+  /** Test seams (review): inject write errors + registry side effects. */
   onWrite?: (file: string) => void;
   disableChatImpl?: (space: string, chatId: string, reason: string, dir: string) => "disabled" | "absent" | "failed";
   removeStartTokenImpl?: (token: string, dir: string) => boolean;
@@ -276,9 +276,9 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   const prevStartEntry = doc.token ? readStartTokenEntry(doc.token, dir) : null;
 
   const rollback = (why: string): ConfirmResult => {
-    // Reihenfolge: Registry (Claims + Token-Index) → Bindungs-Datei → Start-State.
+    // Order: registry (claims + token index) → binding file → start state.
     // Every result is checked: a failed restore must NOT count as
-    // "unchanged" meldepflichtig sein.
+    // "unchanged" — it has to be reported.
     const failed: string[] = [];
     if (!restoreChatClaim(chat, prevGroupClaim, dir)) failed.push(`chat-claim ${chat}`);
     if (legacySuperseded && !restoreChatClaim(legacy!.chatId, prevLegacyClaim, dir)) failed.push(`legacy-claim ${legacy!.chatId}`);
@@ -464,7 +464,7 @@ export type UnbindResult = { ok: boolean; chatId?: string; error?: string; note?
 /**
  * Remove the workspace's group binding (offboarding).
  *
- * Bewusste Entscheidungen:
+ * Deliberate decisions:
  *  - the registry claim is **disabled**, not deleted (`disableChatResult` with
  *    reason `unbound`): a deleted claim would let a foreign workspace take the
  *    chat over immediately. Disabled + tombstone prevent that even after a

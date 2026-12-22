@@ -15,7 +15,7 @@ export function resolveNodeBin(): string {
   for (const dir of String(process.env.PATH || "").split(":")) {
     if (!dir) continue;
     const p = path.join(dir, "node");
-    try { if (fs.existsSync(p)) return p; } catch { /* weiter */ }
+    try { if (fs.existsSync(p)) return p; } catch { /* keep looking */ }
   }
   return process.execPath;
 }

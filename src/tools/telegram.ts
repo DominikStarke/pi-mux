@@ -1,4 +1,4 @@
-// Telegram tools: telegram_send (bestehend, erweitert) + invite-link + pairing.
+// Telegram tools: telegram_send (existing, extended) + invite link + pairing.
 // Registered when TELEGRAM_BOT_TOKEN is present (graceful, same pattern as
 // web_search — the secrets loader runs BEFORE tool registration). First-chat
 // limitation fixed: pairing tools register with the token ALONE; send/invite
@@ -219,7 +219,7 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
           const denial = claimDenial(cwd(), def, groupMode);
           if (denial) return { content: [{ type: "text", text: `Invite link failed: ${denial}.` }], details: {} };
         }
-        chat = group?.chatId || def || null; // Gruppe vor globalem Default
+        chat = group?.chatId || def || null; // group before the global default
       }
       if (!chat) return { content: [{ type: "text", text: "Invite link failed: no target chat configured (TELEGRAM_CHAT_ID or allowlisted chat_id)." }], details: {} };
       const result = await tgApi(token!, "createChatInviteLink", { chat_id: chat });

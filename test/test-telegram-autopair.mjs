@@ -17,7 +17,7 @@ import { computeSpaceId } from "../src/message/session.ts";
 const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-ap-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // environment isolation: the real env-values must not touch the tests' default paths
-// not beeinflussen (Auto-Pairing default an, ROUTE_TO default orchestrator).
+// are not affected (auto pairing on by default, ROUTE_TO defaults to orchestrator).
 const savedEnv = {
   autoPair: process.env.TELEGRAM_AUTO_PAIR,
   routeTo: process.env.TELEGRAM_ROUTE_TO,
@@ -31,7 +31,7 @@ const restoreEnv = () => {
   if (savedEnv.routeTo === undefined) delete process.env.TELEGRAM_ROUTE_TO; else process.env.TELEGRAM_ROUTE_TO = savedEnv.routeTo;
   if (savedEnv.poll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = savedEnv.poll;
 };
-// This suite checks the PRIVATE Pairing-Flow = Legacy-Modus: Group-Mode is
+// This suite checks the PRIVATE pairing flow = legacy mode: group mode is
 // on by default since the group MVP, deliberately off here (TELEGRAM_GROUP_MODE=0).
 process.env.TELEGRAM_GROUP_MODE = "0";
 
@@ -49,7 +49,7 @@ const botUser = async () => "mybot";
   // TELEGRAM_CHAT_ID alone does NOT count as Workspace-Pairing.
   const savedChat = process.env.TELEGRAM_CHAT_ID;
   process.env.TELEGRAM_CHAT_ID = "-100";
-  check("WS: TELEGRAM_CHAT_ID alone → no Workspace-Pairing", readWorkspacePairing(cwd, computeSpaceId(cwd)) === null);
+  check("WS: TELEGRAM_CHAT_ID alone → no workspace pairing", readWorkspacePairing(cwd, computeSpaceId(cwd)) === null);
 
   // Proposal simulieren → confirm writes Workspace-Status additiv.
   const { token } = createPairing(cwd);
@@ -64,9 +64,9 @@ const botUser = async () => "mybot";
   fs.writeFileSync(path.join(cwd, ".mux", "telegram-workspace.json"), JSON.stringify({ space: "sp-falsch", chatId: "-555", confirmedAt: new Date().toISOString() }));
   check("WS: wrong space → not confirmed (null)", readWorkspacePairing(cwd, spA) === null);
   // Manuell gepaarte Chats in the Allowlist stay kept (additiv).
-  check("WS: Allowlist-entry stays (additiv)", isChatAllowed(cwd, "-555"));
+  check("WS: the allowlist entry stays (additive)", isChatAllowed(cwd, "-555"));
   process.env.TELEGRAM_ALLOWED_CHATS = "-777";
-  check("WS: weitere allowlistete Chats unangetastet", isChatAllowed(cwd, "-777") && allowedChats(cwd).includes("-555"));
+  check("WS: other allowlisted chats are untouched", isChatAllowed(cwd, "-777") && allowedChats(cwd).includes("-555"));
   delete process.env.TELEGRAM_ALLOWED_CHATS;
   if (savedChat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = savedChat;
 }
@@ -75,15 +75,15 @@ const botUser = async () => "mybot";
 {
   const cwd = mkCwd();
   const first = await ensureWorkspacePairing(cwd, { token: "T", getUsername: botUser });
-  check("AP: erster Lauf → link with Token", first.status === "link" && /start=[0-9a-f]{16}/.test(first.link ?? ""));
+  check("AP: the first run → a link with a token", first.status === "link" && /start=[0-9a-f]{16}/.test(first.link ?? ""));
   const second = await ensureWorkspacePairing(cwd, { token: "T", getUsername: botUser });
-  check("AP: valid offener Token is wiederverwendet (no Ersatz)", second.status === "link" && second.token === first.token);
+  check("AP: a valid open token is reused (no replacement)", second.status === "link" && second.token === first.token);
 
   // Expired → create a new one.
   const cwd2 = mkCwd();
   const stale = createPairing(cwd2, -1);
   const regen = await ensureWorkspacePairing(cwd2, { token: "T", getUsername: botUser });
-  check("AP: expired → new Token", regen.status === "link" && regen.token !== stale.token);
+  check("AP: expired → a new token", regen.status === "link" && regen.token !== stale.token);
 
   // Pending Proposal is NOT overwritten.
   const cwd3 = mkCwd();
@@ -91,37 +91,37 @@ const botUser = async () => "mybot";
   consumePairing(cwd3, p.token);
   markPairingProposed(cwd3, "-999");
   const pend = await ensureWorkspacePairing(cwd3, { token: "T", getUsername: botUser });
-  check("AP: pending → Status pending, Token unchanged", pend.status === "pending" && pend.token === p.token && pend.chatId === "-999");
+  check("AP: pending → status pending, the token unchanged", pend.status === "pending" && pend.token === p.token && pend.chatId === "-999");
 
   // Confirmed → confirmed, no new link.
   confirmPairing(cwd3, "-999", computeSpaceId(cwd3));
   const conf = await ensureWorkspacePairing(cwd3, { token: "T", getUsername: botUser });
-  check("AP: confirmed → Status confirmed", conf.status === "confirmed" && conf.chatId === "-999");
+  check("AP: confirmed → status confirmed", conf.status === "confirmed" && conf.chatId === "-999");
 }
 
 // ─── C. lock contention (several processes create no competing links) ─
 {
   const cwd = mkCwd();
   fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
-  // Live foreign holder (its own pid counts as alive) → skip, no Lock-Ersatz.
+  // A live foreign holder (its own pid counts as alive) → skip, no lock takeover.
   const lockFile = path.join(cwd, ".mux", "telegram-autopair.lock");
   fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, ts: Date.now(), cwd }));
   const res = await ensureWorkspacePairing(cwd, { token: "T", getUsername: botUser, alive: () => true });
-  check("AP: Lock gehalten (lebend) → skip, no konkurrierender Link", res.status === "skip" && !res.link);
+  check("AP: the lock is held (alive) → skip, no competing link", res.status === "skip" && !res.link);
   // Stale (Pid tot) → Takeover, creation proceeds.
   fs.writeFileSync(lockFile, JSON.stringify({ pid: 999999, ts: Date.now() - 600_000 }));
   const res2 = await ensureWorkspacePairing(cwd, { token: "T", getUsername: botUser, alive: () => false });
-  check("AP: stale Lock → Takeover + link", res2.status === "link" && !!res2.link);
-  check("AP: Lock after Erfolg freigegeben", !fs.existsSync(lockFile));
+  check("AP: a stale lock → takeover + link", res2.status === "link" && !!res2.link);
+  check("AP: the lock is released after success", !fs.existsSync(lockFile));
 }
 
-// ─── D. Bedingungen: Opt-out / falscher Agent / parent / confirmed ────────────
+// ─── D. conditions: opt-out / a wrong agent / parent / confirmed ────────────
 {
   const mk = () => {
     const cwd = mkCwd();
     return { cwd, calls: [] };
   };
-  // This suite tests the PRIVATE Flow = Legacy-Modus (Group-Mode from).
+  // This suite tests the PRIVATE flow = legacy mode (group mode off).
   const baseOpts = (cwd, extra = {}) => ({
     agentName: "orchestrator",
     token: "T",
@@ -135,32 +135,32 @@ const botUser = async () => "mybot";
   // order Server → Poller → Auto-Pairing (State returned, no Widget).
   const a = mk();
   const resA = await runTelegramSessionSteps(a.cwd, baseOpts(a.cwd, { calls: a.calls }));
-  check("ORDER: Server → Poller → Auto-Pairing-order", JSON.stringify(a.calls.slice(0, 3)) === '["server","poller","widget"]' && resA.autoPair?.ran === true && resA.autoPair?.state?.kind === "hidden" && !resA.dispose);
+  check("ORDER: server → poller → auto pairing order", JSON.stringify(a.calls.slice(0, 3)) === '["server","poller","widget"]' && resA.autoPair?.ran === true && resA.autoPair?.state?.kind === "hidden" && !resA.dispose);
 
   // Server-error → no Poller, no Auto.
   const b = mk();
   await runTelegramSessionSteps(b.cwd, baseOpts(b.cwd, { calls: b.calls, ensureServerImpl: async () => { b.calls.push("server"); return false; } }));
-  check("ORDER: server not ok → no Poller/Auto", JSON.stringify(b.calls) === '["server"]');
+  check("ORDER: the server is not ok → no poller/auto pairing", JSON.stringify(b.calls) === '["server"]');
 
   // Poller-Opt-out → Auto skipped.
   const c = mk();
   const resC = await runTelegramSessionSteps(c.cwd, baseOpts(c.cwd, { calls: c.calls, pollerImpl: () => ({ ok: false, skipped: true }) }));
-  check("COND: poller not aktiv → auto skipped", resC.autoPair?.skipped === "poller-inactive");
+  check("COND: the poller is not active → auto pairing skipped", resC.autoPair?.skipped === "poller-inactive");
 
   // Opt-out TELEGRAM_AUTO_PAIR=0.
   const d = mk();
   const resD = await runTelegramSessionSteps(d.cwd, baseOpts(d.cwd, { calls: d.calls, autoPair: "0" }));
   check("COND: TELEGRAM_AUTO_PAIR=0 → opt-out", resD.autoPair?.skipped === "opt-out");
 
-  // Falscher Agent.
+  // A wrong agent.
   const e = mk();
   const resE = await runTelegramSessionSteps(e.cwd, baseOpts(e.cwd, { calls: e.calls, agentName: "worker" }));
-  check("COND: falscher Agent → skipped", resE.autoPair?.skipped === "wrong-agent");
+  check("COND: a wrong agent → skipped", resE.autoPair?.skipped === "wrong-agent");
 
   // Parent-deklariert.
   const f = mk();
   const resF = await runTelegramSessionSteps(f.cwd, baseOpts(f.cwd, { calls: f.calls, hasParent: true }));
-  check("COND: parent-deklariert → skipped", resF.autoPair?.skipped === "parent-declared");
+  check("COND: a declared parent → skipped", resF.autoPair?.skipped === "parent-declared");
 
   // Already confirmed Workspace-Chat → State confirmed, NO chat message.
   const g = mkCwd();
@@ -171,11 +171,11 @@ const botUser = async () => "mybot";
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
   });
-  check("COND: confirmed → State confirmed + no Chat-Nachricht",
+  check("COND: confirmed → state confirmed + no chat message",
     resG.autoPair?.state?.kind === "confirmed" && buildPairingChatMessage(resG.autoPair.state) === null);
 }
 
-// ─── D2. Workspace-Gruppe: Session-Schritte (Health/Onboarding) + Chat-Daten ──
+// ─── D2. workspace group: session steps (health/onboarding) + chat data ──
 {
   const gdir = mkCwd();
   process.env.MUX_TELEGRAM_LOCK_DIR = gdir;
@@ -189,45 +189,45 @@ const botUser = async () => "mybot";
   const resA = await runTelegramSessionSteps(a, base(a, { groupStateImpl: async () => ({ kind: "link", link: "https://t.me/muxbot?startgroup=aabb&admin=invite_users+delete_messages", expiresAt: Date.now() + 60_000 }) }));
   check("GRP: without a binding → onboarding state link", resA.group?.ran === true && resA.group?.state?.kind === "link");
   const msgA = buildGroupChatMessage(resA.group.state);
-  check("GRP: Chat-Nachricht with Link/QR in details, Modell-Content tokenfrei",
+  check("GRP: a chat message with a link/QR in the details, token-free model content",
     msgA?.customType === GROUP_CHAT_TYPE && /startgroup=aabb/.test(msgA.details.link ?? "") && !/aabb/.test(msgA.content));
-  check("GRP: no duales Onboarding — privates Pairing is im Group-Mode suppressed", resA.autoPair?.ran === false && resA.autoPair?.skipped === "group-mode");
+  check("GRP: no dual onboarding — private pairing is suppressed in group mode", resA.autoPair?.ran === false && resA.autoPair?.skipped === "group-mode");
   const legacyMode = await runTelegramSessionSteps(mkCwd(), base(mkCwd(), { groupMode: "0", autoPair: "1" }));
-  check("GRP: TELEGRAM_GROUP_MODE=0 → privates Auto-Pairing as before (Rollback)", legacyMode.autoPair?.ran === true && legacyMode.group?.skipped === "group-mode-off");
+  check("GRP: TELEGRAM_GROUP_MODE=0 → private auto pairing as before (rollback)", legacyMode.autoPair?.ran === true && legacyMode.group?.skipped === "group-mode-off");
 
   // An existing binding → Health is checked, private auto-pairing suppressed.
   const b = mkCwd();
   fs.mkdirSync(path.join(b, ".mux"), { recursive: true });
   fs.writeFileSync(path.join(b, ".mux", "telegram-group.json"), JSON.stringify({ space: computeSpaceId(b), chatId: "-700", kind: "group", confirmedAt: new Date().toISOString() }));
   const resB = await runTelegramSessionSteps(b, base(b, { healthImpl: () => ({ ok: false, status: "bot-not-admin", detail: "bot demoted" }) }));
-  check("GRP: binding → Health returned (no Legacy-Fallback)", resB.group?.ran === true && resB.group?.health?.status === "bot-not-admin" && resB.group?.chatId === "-700");
+  check("GRP: a binding → health returned (no legacy fallback)", resB.group?.ran === true && resB.group?.health?.status === "bot-not-admin" && resB.group?.chatId === "-700");
   check("GRP: binding → private auto-pairing suppressed (group-mode)", resB.autoPair?.skipped === "group-mode");
   const notes = [];
   await runTelegramSessionSteps(b, base(b, { healthImpl: () => ({ ok: false, status: "router-dead", detail: "no fresh Router-State" }), notify: (m) => notes.push(m) }));
-  check("GRP: unhealthy Health → Warnung an the Session", notes.some((m) => /router-dead/.test(m)), JSON.stringify(notes));
+  check("GRP: unhealthy health → a warning for the session", notes.some((m) => /router-dead/.test(m)), JSON.stringify(notes));
 
-  // Gates gelten so for the Gruppe.
+  // The same gates apply to the group.
   const c = mkCwd();
-  check("GRP: poller inaktiv → group skipped", (await runTelegramSessionSteps(c, base(c, { pollerImpl: () => ({ ok: false, skipped: true }) }))).group?.skipped === "poller-inactive");
-  check("GRP: falscher Agent → group skipped", (await runTelegramSessionSteps(mkCwd(), base(mkCwd(), { agentName: "worker" }))).group?.skipped === "wrong-agent");
+  check("GRP: the poller is inactive → the group is skipped", (await runTelegramSessionSteps(c, base(c, { pollerImpl: () => ({ ok: false, skipped: true }) }))).group?.skipped === "poller-inactive");
+  check("GRP: a wrong agent → the group is skipped", (await runTelegramSessionSteps(mkCwd(), base(mkCwd(), { agentName: "worker" }))).group?.skipped === "wrong-agent");
 
-  // Renderer-Daten: collapsed without QR, expanded with Schritthinweis.
+  // Renderer data: collapsed without a QR, expanded with a step hint.
   const collapsed = groupChatRenderData(msgA, false, "F2 to show QR/link");
-  check("GRP-RENDER: collapsed = Link + Expand-Hinweis (no QR)", collapsed.lines.length === 2 && /startgroup=/.test(collapsed.lines[0]) && collapsed.lines[1] === "F2 to show QR/link" && !collapsed.lines.some((l) => l.includes("█")));
+  check("GRP-RENDER: collapsed = link + an expand hint (no QR)", collapsed.lines.length === 2 && /startgroup=/.test(collapsed.lines[0]) && collapsed.lines[1] === "F2 to show QR/link" && !collapsed.lines.some((l) => l.includes("█")));
   const expanded = groupChatRenderData(msgA, true);
-  check("GRP-RENDER: expanded names membership + Confirm-Schritt", expanded.lines.some((l) => /as a member/.test(l)) && expanded.lines.some((l) => /telegram_group_confirm/.test(l)));
+  check("GRP-RENDER: expanded names the membership step + the confirm step", expanded.lines.some((l) => /as a member/.test(l)) && expanded.lines.some((l) => /telegram_group_confirm/.test(l)));
   const pendingMsg = buildGroupChatMessage({ kind: "pending", chatId: "-700" });
-  check("GRP: pending → eigener Hinweis (not 'ready for link/QR')", pendingMsg?.details.pending === true && pendingMsg.details.link === undefined && /proposal received/.test(pendingMsg.content) && !/onboarding ready/.test(pendingMsg.content));
+  check("GRP: pending → its own hint (not 'ready for link/QR')", pendingMsg?.details.pending === true && pendingMsg.details.link === undefined && /proposal received/.test(pendingMsg.content) && !/onboarding ready/.test(pendingMsg.content));
   const order = groupChatRenderData(msgA, true).lines.join(" | ");
   check("GRP: expanded names the order (Link/QR → pick the group → add the bot as member → confirm)",
     /Open the link/.test(order) && order.indexOf("Pick the existing") < order.indexOf("as a member") && order.indexOf("as a member") < order.indexOf("telegram_group_confirm"), order);
-  check("GRP: confirmed/hidden → no Nachricht", buildGroupChatMessage({ kind: "confirmed", chatId: "-1" }) === null && buildGroupChatMessage({ kind: "hidden" }) === null);
+  check("GRP: confirmed/hidden → no message", buildGroupChatMessage({ kind: "confirmed", chatId: "-1" }) === null && buildGroupChatMessage({ kind: "hidden" }) === null);
   const tokenOnly = buildGroupChatMessage({ kind: "token-only", token: "abcd", expiresAt: 1 });
-  check("GRP: token-only → Token in details", tokenOnly?.details.isTokenOnly === true && !/abcd/.test(tokenOnly.content));
+  check("GRP: token-only → the token in the details", tokenOnly?.details.isTokenOnly === true && !/abcd/.test(tokenOnly.content));
   delete process.env.MUX_TELEGRAM_LOCK_DIR;
 }
 
-// ─── E. Auto-Pairing as Chat-Nachricht (content/Details/Dedup/Renderer-Daten) ───
+// ─── E. auto pairing as a chat message (content/details/dedup/renderer data) ───
 {
   const cwd = mkCwd();
   setQrRun(fakeQr);
@@ -235,11 +235,11 @@ const botUser = async () => "mybot";
   const p = createPairing(cwd);
   consumePairing(cwd, p.token);
   markPairingProposed(cwd, "-999");
-  check("CHAT: pending → no Nachricht", buildPairingChatMessage({ kind: "pending", chatId: "-999" }) === null);
-  check("CHAT: confirmed/hidden → no Nachricht",
+  check("CHAT: pending → no message", buildPairingChatMessage({ kind: "pending", chatId: "-999" }) === null);
+  check("CHAT: confirmed/hidden → no message",
     buildPairingChatMessage({ kind: "confirmed" }) === null && buildPairingChatMessage({ kind: "hidden" }) === null);
 
-  // link-state with echtem QR: Nachricht + Render-Daten.
+  // link state with a real QR: message + render data.
   setQrRun(); // echter qrencode
   const cwd2 = mkCwd();
   const res2 = await runTelegramSessionSteps(cwd2, {
@@ -249,9 +249,9 @@ const botUser = async () => "mybot";
     getUsername: botUser,
   });
   const msg = buildPairingChatMessage(res2.autoPair.state);
-  check("CHAT: link → Nachricht with customType + display", msg?.customType === PAIRING_CHAT_TYPE && msg?.display === true);
-  check("CHAT: Modell-Content without Token/QR", !/[0-9a-f]{16}/.test(msg?.content ?? "") && !/█/.test(msg?.content ?? "") && /pairing ready/.test(msg?.content ?? ""));
-  check("CHAT: details tragen Link/Token/QR (UI-only)", /\?start=[0-9a-f]{16}$/.test(msg?.details?.link ?? "") && !!msg?.details?.token && !!msg?.details?.qr);
+  check("CHAT: link → a message with customType + display", msg?.customType === PAIRING_CHAT_TYPE && msg?.display === true);
+  check("CHAT: the model content without a token/QR", !/[0-9a-f]{16}/.test(msg?.content ?? "") && !/█/.test(msg?.content ?? "") && /pairing ready/.test(msg?.content ?? ""));
+  check("CHAT: the details carry link/token/QR (UI only)", /\?start=[0-9a-f]{16}$/.test(msg?.details?.link ?? "") && !!msg?.details?.token && !!msg?.details?.qr);
   const qrLines = (msg?.details?.qr ?? "").split("\n").filter(Boolean);
 check("CHAT: the QR has more than 10 lines (the widget limit does not apply in chat)", qrLines.length > 10, `lines=${qrLines.length}`);
   const collapsed = pairingChatRenderData(msg, false);
@@ -261,7 +261,7 @@ check("CHAT: the QR has more than 10 lines (the widget limit does not apply in c
     && !collapsed.lines.some((l) => /█/.test(l)));
   // Custom keyHint (User-Keybindings) is respektiert.
   const collapsedCustom = pairingChatRenderData(msg, false, "F2 to show QR/link");
-  check("CHAT: collapsed custom keyHint", collapsedCustom.lines.some((l) => /F2 to show QR\/link/.test(l)) && !collapsedCustom.lines.some((l) => /Ctrl\+O/.test(l)));
+  check("CHAT: the collapsed custom keyHint", collapsedCustom.lines.some((l) => /F2 to show QR\/link/.test(l)) && !collapsedCustom.lines.some((l) => /Ctrl\+O/.test(l)));
   const expanded = pairingChatRenderData(msg, true);
   check("CHAT: expanded contains all QR lines + link", expanded.lines.length >= qrLines.length + 2 && expanded.lines.some((l) => /Link: https:\/\/t\.me\/mybot/.test(l)));
 
@@ -281,7 +281,7 @@ check("CHAT: the QR has more than 10 lines (the widget limit does not apply in c
     getUsername: botUser,
   });
   const msg3 = buildPairingChatMessage(res3.autoPair.state);
-  check("CHAT: QR-error → qrError in details, Textlink stays",
+  check("CHAT: a QR error → qrError in the details, the text link stays",
     /ENOENT/.test(msg3?.details?.qrError ?? "") && /https:\/\/t\.me\/mybot/.test(msg3?.details?.link ?? "")
     && pairingChatRenderData(msg3, true).lines.some((l) => /QR unavailable \(ENOENT\)/.test(l)));
 
@@ -299,12 +299,12 @@ check("CHAT: the QR has more than 10 lines (the widget limit does not apply in c
     && !pairingChatRenderData(msg4, true).lines.some((l) => /t\.me\/mybot/.test(l)));
   setQrRun();
 
-  // No Listener-Leak: Schritte registrieren keinen Pairing-Listener (no dispose),
+  // No listener leak: the steps register no pairing listener (no dispose),
   // Confirm after wirkt without Nebeneffekte.
-  check("CHAT: no steps-Listener (no dispose)", !res2.dispose && !res3.dispose && !res4.dispose);
+  check("CHAT: no steps listener (no dispose)", !res2.dispose && !res3.dispose && !res4.dispose);
   const cwd5 = mkCwd();
   const p5 = createPairing(cwd5); consumePairing(cwd5, p5.token); markPairingProposed(cwd5, "-777");
-  check("CHAT: Confirm without Listener wirkt", confirmPairing(cwd5, "-777", computeSpaceId(cwd5)).ok === true);
+  check("CHAT: confirm works without a listener", confirmPairing(cwd5, "-777", computeSpaceId(cwd5)).ok === true);
 }
 
 // ─── F. Widget-State-Helfer direkt (pairingWidgetLines) ───────────────────────
@@ -315,24 +315,24 @@ check("CHAT: the QR has more than 10 lines (the widget limit does not apply in c
   check("STATE: fresh Workspace → link", st.kind === "link" && /mybot/.test(st.link ?? ""));
 }
 
-// ─── G. Manuelle Zusatz-Chats neben Workspace-Pairing ─────────────────────────
+// ─── G. manual extra chats next to workspace pairing ─────────────────────────
 {
   const cwd = mkCwd();
   // Workspace-Chat A pairen.
   const pa = createPairing(cwd); consumePairing(cwd, pa.token); markPairingProposed(cwd, "-111");
   confirmPairing(cwd, "-111", computeSpaceId(cwd));
-  // An additional chat B via the manual flow (new Token, eigene Proposal, Confirm).
+  // An additional chat B via the manual flow (a new token, its own proposal, confirm).
   const pb = createPairing(cwd); consumePairing(cwd, pb.token); markPairingProposed(cwd, "-222");
   const rb = confirmPairing(cwd, "-222", computeSpaceId(cwd));
   check("MANUAL: second chat is confirmable", rb.ok && isChatAllowed(cwd, "-222"));
-  check("MANUAL: both Chats in Allowlist", isChatAllowed(cwd, "-111") && isChatAllowed(cwd, "-222"));
-  check("MANUAL: Workspace-Status shows the last confirm (B)", readWorkspacePairing(cwd, computeSpaceId(cwd))?.chatId === "-222");
+  check("MANUAL: both chats are in the allowlist", isChatAllowed(cwd, "-111") && isChatAllowed(cwd, "-222"));
+  check("MANUAL: the workspace status shows the last confirm (B)", readWorkspacePairing(cwd, computeSpaceId(cwd))?.chatId === "-222");
 }
 
 // ─── H. Lifecycle: Dedup same/new Session + alter Widget-Cleanup ───────────
 {
   const cwd = mkCwd();
-  // Erster Start → Auto-Pairing-State link → Chat-Nachricht baubar.
+  // First start → auto-pairing state link → a chat message can be built.
   const res1 = await runTelegramSessionSteps(cwd, {
     agentName: "orchestrator", token: "T",
     ensureServerImpl: async () => true,
@@ -340,21 +340,21 @@ check("CHAT: the QR has more than 10 lines (the widget limit does not apply in c
     getUsername: botUser,
   });
   const msg1 = buildPairingChatMessage(res1.autoPair.state);
-  check("LIFE: erster Start → Chat-Nachricht (link)", msg1?.customType === PAIRING_CHAT_TYPE);
+  check("LIFE: first start → a chat message (link)", msg1?.customType === PAIRING_CHAT_TYPE);
   // reload AND new show it again on purpose (no dedup condition im caller).
-  check("LIFE: reload/new on purpose again (Builder without Dedup-Guard)",
+  check("LIFE: reload/new show it again on purpose (the builder has no dedup guard)",
     buildPairingChatMessage(res1.autoPair.state) !== null && buildPairingChatMessage(res1.autoPair.state) !== null);
   // Alten truncated Widget with jedem Start clearen (Setter receives undefined).
   let w = "unset";
   clearTelegramWidget(null, (l) => { w = l; });
-  check("LIFE: old Widget is gecleart", w === undefined);
-  // second Start with Opt-out → no State, no Nachricht.
+  check("LIFE: the old widget is cleared", w === undefined);
+  // A second start with opt-out → no state, no message.
   const res2 = await runTelegramSessionSteps(cwd, {
     agentName: "orchestrator", token: "T", autoPair: "0",
     ensureServerImpl: async () => true,
     pollerImpl: () => ({ ok: true }),
   });
-  check("LIFE: zweiter Start opt-out → no State/no Nachricht",
+  check("LIFE: second start opt-out → no state/no message",
     res2.autoPair?.skipped === "opt-out" && !res2.autoPair?.state);
   // Helper wirft so with defektem Dispose/Setter not.
   clearTelegramWidget(() => { throw new Error("x"); }, () => { throw new Error("y"); });

@@ -63,7 +63,7 @@ export const defaultQrRun: QrRun = (cmd, args, { input, timeoutMs, maxBytes }) =
       }
     });
     // Token/link ONLY via stdin — never in argv.
-    try { child.stdin?.end(input); } catch { /* stdin geschlossen */ }
+    try { child.stdin?.end(input); } catch { /* stdin closed */ }
     child.stdin?.on?.("error", () => { /* binary gone — the close/error path catches it */ });
   });
 

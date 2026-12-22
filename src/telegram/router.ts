@@ -9,8 +9,8 @@
  *  - unknown, ambiguous or disabled chat ⇒ default-deny
     (no frame, no guessing, diagnosis in the registry/log stream);
  *  - `/start <token>` is disambiguated through the global token hash index:
- *    startTokens ⇒ Gruppen-Proposal, pairTokens ⇒ bestehendes privates
- *    Pairing-Proposal, beides nein ⇒ Drop;
+ *    startTokens ⇒ a group proposal, pairTokens ⇒ an existing private pairing
+ *    proposal, neither ⇒ drop;
  *  - `my_chat_member` / `chat_join_request` are not routing yet ⇒ health signal
  *    only, respectively deliberately skipped;
  *  - a chat disabled through a tombstone in a registered workspace
@@ -218,7 +218,7 @@ noteChatHealth(chatId, { memberOk: !left, note: left ? `bot ${status}` : (status
       // default-deny through resolveChat below.
     }
 
-    // ── normale Nachricht: chat_id → Workspace (default-deny) ────────────────
+    // ── normal message: chat_id → workspace (default-deny) ─────────────────
     //Claims are mirrored mandatorily at registration — there is no env fallback:
     //unknown/ambiguous/disabled ⇒ default-deny.
     const target = resolveChat(chatId, dir);

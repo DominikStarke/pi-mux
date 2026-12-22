@@ -104,7 +104,7 @@ export default function (pi: ExtensionAPI) {
   // sender + just the message text (the content for the LLM stays unchanged).
   pi.registerMessageRenderer("mux-message", (message: any, opts: any, theme: any) => {
     const d = (message.details ?? {}) as { from?: string; id?: string; ts?: string; room?: string };
-    const from = d.room ? `#${d.room}` : (d.from ?? "?"); // C1: Raum-Frames zeigen ✉ #room
+    const from = d.room ? `#${d.room}` : (d.from ?? "?"); // C1: room frames show ✉ #room
     const body = stripMuxReplyNote(String(message.content ?? "")).replace(/^\[Message from [^\]]*\]\n\n?/, "");
     const box = new Box(opts?.outputPad ?? 0, 1, (t: any) => theme.bg("customMessageBg", t));
     box.addChild(new Text(theme.fg("accent", `✉ ${from}`), 0, 0));

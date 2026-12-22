@@ -1,8 +1,8 @@
 /**
- * pi-mux message — rooms (Phase C1): Membership-Dateien + Ziel-Expansion.
+ * pi-mux message — rooms (phase C1): membership files + target expansion.
  * Extracted 1:1 from the former monolithic src/message.ts (Phase 1).
  *
- * Membership DAUERHAFT in <cwd>/.mux/rooms/<name>.json = { members: [...] }.
+ * Membership is durable in <cwd>/.mux/rooms/<name>.json = { members: [...] }.
  * Sending happens through client expansion: #room targets are expanded
  * LOCALLY into a targets[] array; the server fans out per target through
  * resolveTarget
@@ -17,7 +17,7 @@ function roomFile(cwd: string, room: string): string {
   return path.join(cwd, ".mux", "rooms", `${room}.json`);
 }
 
-/** Raum beitreten: append+dedup in <cwd>/.mux/rooms/<name>.json, atomic
+/** Join a room: append+dedup in <cwd>/.mux/rooms/<name>.json, atomic
  *  merge-write, never throws (auto-join must never fail the start). */
 export function joinRooms(cwd: string, name: string, rooms: string[]): void {
   if (!name || !Array.isArray(rooms)) return;

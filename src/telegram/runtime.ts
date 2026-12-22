@@ -32,7 +32,7 @@ import { syncWorkspaceClaims } from "./group.ts";
 
 const RUNTIME_TS = path.join(path.dirname(fileURLToPath(import.meta.url)), "runtime.ts");
 
-// ─── Lock-Dateien ─────────────────────────────────────────────────────────────
+// ─── Lock files ─────────────────────────────────────────────────────────────
 
 export function localLockFile(cwd: string): string {
   return path.join(cwd, ".mux", "telegram-poller.lock");
@@ -41,7 +41,7 @@ export function globalLockFile(token: string, dir = defaultLockDir()): string {
   return path.join(dir, `${tokenHash(token)}.lock`);
 }
 
-// ─── Betriebsart (Router vs. Legacy-Poller) ────────────────────────────────
+// ─── Operation mode (router vs. legacy poller) ───────────────────────────
 
 export type TgMode = "router" | "legacy-poller";
 /** Derive the operating mode from the environment (rollback `MUX_TG_MODE=legacy-poller`). */
@@ -49,7 +49,7 @@ export function tgModeFromEnv(mode?: string | null): TgMode {
   const raw = String(mode ?? process.env.MUX_TG_MODE ?? "router").trim();
   return raw === "legacy-poller" ? "legacy-poller" : "router";
 }
-/** Betriebsart → Lock-Modus (`poller` = alter Workspace-Poller). */
+/** Operation mode → lock mode (`poller` = the old workspace poller). */
 export function tgLockMode(mode: TgMode): "poller" | "router" {
   return mode === "legacy-poller" ? "poller" : "router";
 }
@@ -271,7 +271,7 @@ async function routerLoop(): Promise<void> {
   const regDir = paths.regDir;
   if (!token) { console.error("[tg-router] exiting without a token"); process.exit(1); }
   if (!assumeOwnership(glob, "router")) {
-    console.error("[tg-router] Lock-Ownership verloren (fremder Holder) — beende");
+    console.error("[tg-router] lost lock ownership (foreign holder) — shutting down");
     process.exit(1);
   }
   const log = (s: string) => { try { console.log(`[tg-router] ${s}`); } catch {} };
@@ -319,7 +319,7 @@ async function legacyPollerLoop(): Promise<void> {
   const glob = resolveRuntimePaths(token, process.env).lockFile;
   const local = localLockFile(cwd);
   if (!assumeOwnership(local, "poller") || !assumeOwnership(glob, "poller")) {
-    console.error("[tg-poller] Lock-Ownership verloren (fremder Holder) — beende");
+    console.error("[tg-poller] lost lock ownership (foreign holder) — shutting down");
     process.exit(1);
   }
   const log = (s: string) => { try { console.log(`[tg-poller] ${s}`); } catch {} };

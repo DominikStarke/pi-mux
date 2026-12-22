@@ -2,9 +2,9 @@
  * pi-mux telegram poller — POLL CORE: one getUpdates pass
  * (pollTelegramUpdates), offset semantics and the ingress POST. deliberately
  * small;
- * Ownership/Locks/Standalone-start liegen in runtime.ts (importiert diesen Core).
+ * Ownership/locks/standalone start live in runtime.ts (which imports this core).
  *
- * Laufzeit-Semantik:
+ * Runtime semantics:
  *  - offset = "next update_id to deliver" (uid+1 after processing);
  *    Dedup-Guard: update_id < nextOffset ⇒ skip. getUpdates?offset=nextOffset.
  *  - pairing: the token is consumed only AFTER a successful ingress (retry-safe).
@@ -41,7 +41,7 @@ function writeNextOffset(cwd: string, nextOffset: number): void {
   fs.renameSync(tmp, file);
 }
 
-// ─── Kern: EIN Poll-Durchlauf (fetch-inkubar testbar) ────────────────────────
+// ─── Core: ONE poll pass (testable with an injected fetch) ─────────────────
 
 export type PollResult = {
   ok: boolean;
@@ -49,11 +49,11 @@ export type PollResult = {
   delivered: number;   // frames handed to ingress
   skipped: number;     // dedup/invalid/not allowed
   error?: string;      // Token-redigiert
-  nextOffset: number;  // persisted state AFTER this pass
+  error?: string;      // token redacted
 };
 
 /**
- * Ein getUpdates-Durchlauf. Reihenfolge pro Update:
+ * One getUpdates pass. Order per update:
  *  1. Dedup: update_id < nextOffset → skip (Monotonie).
  *  2. Pairing exception (NARROW, before the allowlist): /start <token> from an
  *     unknown chat + a valid entry → proposal frame; the token is consumed only

@@ -27,7 +27,7 @@
  *   POST /ack {uuid, ids: [...]}   → { ok, removed: n } — remove confirmed
  *                                message ids from the target's outbox.
  *   POST /ingress/telegram {id, space, to, text, telegram:{chat_id,…}}
- *                                → externe Nachricht (Telegram-Poller, loopback)
+ *                                → external message (telegram poller, loopback)
  *                                → external message (telegram poller, loopback)
  *                                straight into the delivery pipeline:
  *                                resolveTarget with space + family filter (effective —
