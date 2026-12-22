@@ -50,7 +50,7 @@ const GERMAN_WORDS = [
   "ungefähr", "genau", "wirklich", "eigentlich", "bald", "sofort", "später",
   "früher", "heute", "gestern", "morgen", "jetzt", "gerade", "allein",
   "sogar", "eintrag", "einträge", "fehler", "meldung", "zeile", "datei",
-  "mit", "kein", "keine", "keinen", "keiner", "keinem", "nichts", "gelistet", "anzeige", "doppelter", "sequentielle", "nachricht",
+  "mit", "leer", "kein", "keine", "keinen", "keiner", "keinem", "nichts", "gelistet", "anzeige", "doppelter", "sequentielle", "nachricht",
   "nachrichten", "gruppe", "gruppen", "bindung", "bindungen", "reihenfolge",
   "bereich", "ausschnitt", "zeitstempel", "umgebung", "verdrahtung", "ersatz",
   "entscheidung", "entscheidungen", "schwelle", "markierung", "beschreibung",

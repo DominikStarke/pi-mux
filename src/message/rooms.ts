@@ -27,7 +27,7 @@ export function joinRooms(cwd: string, name: string, rooms: string[]): void {
     try {
       const file = roomFile(cwd, r);
       let members: string[] = [];
-      try { const doc = JSON.parse(fs.readFileSync(file, "utf8")); if (Array.isArray(doc?.members)) members = doc.members.map(String); } catch { /* leer */ }
+      try { const doc = JSON.parse(fs.readFileSync(file, "utf8")); if (Array.isArray(doc?.members)) members = doc.members.map(String); } catch { /* empty */ }
 if (members.includes(name)) continue; // dedup — nothing to do
       members.push(name);
       members.sort();
