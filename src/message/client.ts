@@ -22,9 +22,9 @@ export async function listSessions(serverUrl: string): Promise<any[]> {
   return Array.isArray(data?.sessions) ? data.sessions : [];
 }
 
-/** Ack an den Server (Spec Delivery v1): entfernt Ids aus der Ziel-Outbox.
- *  Feuer-and-forget — ein Ack-Verlust darf die Zustellung NICHT kippen
- *  (höchstens eine Redelivery später; Dedup fängt das ab). */
+/** Ack to the server (spec Delivery v1): removes ids from the target outbox.
+ *  Fire-and-forget — losing an ack must NOT break delivery (at most one
+ *  redelivery later; dedup catches it). */
 export function postAck(serverUrl: string, uuid: string, ids: string[]): void {
   if (!ids.length) return;
   fetch(`${serverUrl}/ack`, {

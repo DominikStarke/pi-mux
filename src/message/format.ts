@@ -19,7 +19,7 @@ export function muxMessageContent(msg: { from: string; text: string }, contextBl
 
 /** Remove the reply note from the content (for the TUI rendering). */
 export function stripMuxReplyNote(content: string): string {
-  // Greedy bis zur LASTEN Klammer: der Hinweis darf verschachtelte Klammern
+  // Greedy up to the LAST bracket: the note may contain nested brackets
   // enthalten (z.B. „…(at-least-once…)").
   return content.replace(/\n\n\(Nobody reads your plain-text output.*\)\s*$/, "");
 }

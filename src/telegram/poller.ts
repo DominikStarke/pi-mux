@@ -49,7 +49,7 @@ export type PollResult = {
   delivered: number;   // frames handed to ingress
   skipped: number;     // dedup/invalid/not allowed
   error?: string;      // Token-redigiert
-  nextOffset: number;  // persistierter Stand NACH diesem Durchlauf
+  nextOffset: number;  // persisted state AFTER this pass
 };
 
 /**
@@ -134,7 +134,7 @@ export async function pollTelegramUpdates(opts: {
         res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed (pairing)");
         return res;
       }
-      consumePairing(opts.cwd, sm[1]); // erst NACH erfolgreichem Ingress
+      consumePairing(opts.cwd, sm[1]); // only AFTER a successful ingress
       markPairingProposed(opts.cwd, chatId); // pending entry for confirmPairing
       nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset;
       res.processed++; res.delivered++;

@@ -1,4 +1,4 @@
-# Demo worker A — antwortet kurz auf Nachrichten vom orchestrator.
+# Demo worker A — replies briefly to messages from the orchestrator.
 Name: agent-a
 tools:
   - message

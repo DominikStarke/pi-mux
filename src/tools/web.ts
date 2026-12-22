@@ -3,13 +3,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 export default function (pi: ExtensionAPI) {
-  // WICHTIG: BRAVE_API_KEY LIVE bei der Registrierungsentscheidung lesen —
-  // nicht als Modul-Konstante einfrieren! Sonst wird der Wert beim Import
-  // gelesen, also VOR loadMuxSecrets() (mux.env-Loader läuft in der Factory):
-  // ohne Key in der Start-Env wäre web_search ewig tot, obwohl der Loader
-  // den Key später korrekt nachlädt. (Bug-Fund: web_research-Agent ohne
-  // BRAVE in der Shell-Env → Tool fehlte, obwohl mux.env vorhanden.)
-  const braveKey = process.env.BRAVE_API_KEY;
+  // IMPORTANT: read BRAVE_API_KEY LIVE at the registration decision — do not
+  // freeze it as a module constant! Otherwise the value is read at import time,
+  // i.e. BEFORE loadMuxSecrets() (the mux.env loader runs in the factory):
+  // without a key in the start env web_search would stay dead forever even
+  // though the loader loads the key correctly later. (Bug found: a
+  // web_research agent without BRAVE in the shell env → the tool was missing
+  // even though mux.env existed.)
   // web_fetch needs no key (Jina Reader is free), so it is always registered.
   // web_search needs a Brave key; without one the tool is simply absent.
   if (braveKey) pi.registerTool({

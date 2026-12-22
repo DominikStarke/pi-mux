@@ -43,7 +43,7 @@ export type ChatClaim = {
   kind: "group" | "private";
   source: "group-binding" | "workspace-file" | "manual";
   /** true ⇒ this chat is delivered to no workspace (collision or
-   *  durch Gruppen-Confirm deaktivierten Legacy-Chat). */
+ *  disabled through the group confirm). */
   disabled?: boolean;
   disabledReason?: string;
   /** true ⇒ zwei Workspaces beanspruchen denselben Chat → default-deny. */

@@ -1,39 +1,39 @@
 /**
- * Kontextauslastung (Spec Phase 1 — Grundlagen für die list_agents-Anzeige).
+ * Context usage (spec phase 1 — the basis for the list_agents display).
  *
- * Datenquelle ist AUSSCHLIESSLICH pi's eigene API `ctx.getContextUsage()`:
+ * The data source is EXCLUSIVELY pi's own API `ctx.getContextUsage()`:
  *   ContextUsage = { tokens: number | null; contextWindow: number; percent: number | null }
- * (pi 1.10, dist/core/extensions/types.d.ts). Nach einer Kompaktierung sind
- * tokens/percent bis zur nächsten LLM-Antwort `null` — dieser Fall ist hier
- * first-class und wird NIEMALS durch eigene Schätzungen ersetzt.
+ * (pi 1.10, dist/core/extensions/types.d.ts). After a compaction, tokens/percent
+ * are `null` until the next LLM answer — this case is first-class here and is
+ * NEVER replaced by our own estimates.
  *
- * Reine Helpers + Validierung, niemals werfen, keine Timer/Handler, keine
- * Integration in index.ts/message.ts (Phase 1 bleibt bewusst isoliert).
+ * Pure helpers + validation, never throwing, no timers/handlers, no integration
+ * in index.ts/message.ts (phase 1 stays deliberately isolated).
  */
 
-/** Additiver, abwärtskompatibler Status-Metadaten-Block (in `.mux/status.json`). */
+  /** Additive, backwards-compatible status metadata block (in `.mux/status.json`). */
 export type ContextUsageMeta = {
-  /** Geschätzte Kontext-Tokens laut pi; null = unbekannt (z.B. nach Kompaktierung). */
+  /** Estimated context tokens according to pi; null = unknown (e.g. after a compaction). */
   tokens: number | null;
-  /** Kontextfenster des Modells dieses Agenten (nicht global hart!). */
+  /** Context window of this agent's model (not globally fixed!). */
   contextWindow: number;
   /** Anteil in Prozent (0..100+); null = unbekannt. */
   percent: number | null;
-  /** ISO-Zeitstempel des Lesens — Basis für Stale-Erkennung. */
+  /** ISO timestamp of the read — the basis for stale detection. */
   at: string;
 };
 
 /** Standard-Altersgrenze: ab hier gilt ein published Wert als veraltet. */
 export const CONTEXT_USAGE_STALE_MS = 15 * 60 * 1000; // 15 min
 
-/** Finite, nicht-negative Zahl (0 ist erlaubt). */
+  /** Finite, non-negative number (0 is allowed). */
 function num(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
 }
 
 /**
- * `tokens` prüfen: null bleibt null, sonst finite >= 0.
- * Ungültige Werte (NaN, negativ, String, …) ⇒ null („unbekannt").
+ * Validate `tokens`: null stays null, otherwise finite >= 0.
+ * Invalid values (NaN, negative, string, …) ⇒ null ("unknown").
  */
 function tokensOf(v: unknown): number | null {
   if (v === null || v === undefined) return null;
@@ -41,26 +41,26 @@ function tokensOf(v: unknown): number | null {
 }
 
 /**
- * `contextWindow` prüfen: nur finite > 0 ist gültig — sonst gibt es kein
- * sinnvolles Fenster und damit kein percent (pi liefert dann selbst undefined).
+ * Validate `contextWindow`: only finite > 0 is valid — otherwise there is no
+ * meaningful window and therefore no percent (pi itself returns undefined).
  */
 function windowOf(v: unknown): number | null {
   const n = num(v);
   return n !== null && n > 0 ? n : null;
 }
 
-/** `percent` prüfen: finite >= 0; sonst null. */
+  /** Validate `percent`: finite >= 0; otherwise null. */
 function percentOf(v: unknown): number | null {
   return num(v);
 }
 
 /**
- * Aus einem pi-`ctx` (ExtensionContext / ExtensionToolContext) die
- * Kontextauslastung lesen und validieren.
+ * Read and validate the context usage from a pi `ctx`
+ * (ExtensionContext / ExtensionToolContext).
  *
- * Robust gegen: ctx undefined/null, fehlende/werfende `getContextUsage`,
- * undefined-Rückgabe, fehlende Felder, NaN/negative Werte.
- * Rückgabe: validiertes Meta ODER null (＝ nixpublished werden).
+ * Robust against: ctx undefined/null, a missing/throwing `getContextUsage`,
+ * undefined returns, missing fields, NaN/negative values.
+ * Returns: validated meta OR null (= publish nothing).
  */
 export function readContextUsage(ctx: any, now: Date = new Date()): ContextUsageMeta | null {
   try {
@@ -68,29 +68,29 @@ export function readContextUsage(ctx: any, now: Date = new Date()): ContextUsage
     const u: any = ctx.getContextUsage();
     if (!u || typeof u !== "object") return null;
     const contextWindow = windowOf(u.contextWindow);
-    if (contextWindow === null) return null; // kein Fenster ⇒ keine Aussage möglich
+  if (contextWindow === null) return null; // no window ⇒ nothing to say
     const tokens = tokensOf(u.tokens);
     const percent = percentOf(u.percent);
     return {
       tokens,
       contextWindow,
-      // Fallback nur wenn pi kein percent liefert, tokens aber bekannt sind:
+    // Fallback only when pi returns no percent but tokens are known:
       // dieselbe Formel wie in pi (percent = tokens/contextWindow*100) —
-      // KEINE eigene Schätzung.
+    // NO own estimate.
       percent: percent !== null ? percent : tokens !== null ? (tokens / contextWindow) * 100 : null,
       at: now.toISOString(),
     };
   } catch {
-    return null; // Präsenz/Metadaten dürfen den Betrieb nie kippen
+    return null; // presence/metadata must never break the runtime
   }
 }
 
 /**
- * Ist ein published Wert älter als maxAgeMs (Default 15 min)? Reiner Vergleich
- * über den `now`-Parameter ⇒ deterministisch testbar.
- * Unbekanntes/ungültiges `at` ⇒ true. Der Aufrufer entscheidet, was damit
- * passiert: `formatContextUsage(meta, true)` MARKIERT den letzten bekannten Wert
- * (` · stale`) statt ihn zu verwerfen — ein idle Agent behält seine Anzeige.
+ * Is a published value older than maxAgeMs (default 15 min)? A pure comparison
+ * through the `now` parameter ⇒ deterministically testable.
+ * Unknown/invalid `at` ⇒ true. The caller decides what happens with it:
+ * `formatContextUsage(meta, true)` MARKS the last known value (` · stale`)
+ * instead of dropping it — an idle agent keeps its display.
  */
 export function isStaleUsage(meta: any, now: Date | number = new Date(), maxAgeMs: number = CONTEXT_USAGE_STALE_MS): boolean {
   try {
@@ -106,10 +106,10 @@ export function isStaleUsage(meta: any, now: Date | number = new Date(), maxAgeM
 }
 
 /**
- * Kompakte Token-Anzeige: < 1000 ⇒ „950", < 100000 ⇒ eine Nachkommastelle
- * („44.5k"), ab 100000 ⇒ ganze Tausender („524k").
- * Bewusst ABRUNDEN (nicht aufrunden): die Anzeige soll nie mehr Auslastung
- * zeigen als tatsächlich verwendet (44564 → „44.5k", nicht „44.6k").
+ * Compact token display: < 1000 ⇒ "950", < 100000 ⇒ one decimal place
+ * ("44.5k"), from 100000 ⇒ whole thousands ("524k").
+ * Deliberately FLOORING (not rounding up): the display must never show more
+ * usage than actually used (44564 → "44.5k", not "44.6k").
  */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(Math.floor(n));
@@ -120,19 +120,19 @@ export function formatTokens(n: number): string {
   return `${Math.floor(n / 1000)}k`;
 }
 
-/** Marker für einen abgelaufenen (letzten,bekannten) Wert in der Anzeige. */
+  /** Marker for a stale (last known) value in the display. */
 export const CONTEXT_USAGE_STALE_MARKER = "stale";
 
 /**
- * Anzeige-Helper: `8.5% · 44.5k/524k tokens` — mit `stale: true` zusätzlich
+ * Display helper: `8.5% · 44.5k/524k tokens` — with `stale: true` additionally
  * ` · stale` (also `8.5% · 44.5k/524k tokens · stale`).
  *
  * Rules (best effort, wirft nie):
- *  - percent unbekannt (null/NaN) ⇒ nur absolute Tokens, falls bekannt.
- *  - tokens unbekannt (null) ⇒ „?" als Zähler, Fenster bleibt sichtbar.
- *  - kein gültiges contextWindow ⇒ "" (Aufrufer lässt das Feld dann weg).
+ *  - percent unknown (null/NaN) ⇒ only absolute tokens, when known.
+ *  - tokens unknown (null) ⇒ "?" as the counter, the window stays visible.
+ *  - no valid contextWindow ⇒ "" (the caller then omits the field).
  *  - negatives/NaN/undefined ⇒ "".
- *  - Ein leerer Rückgabewert bekommt KEINEN stale-Marker (es gibt nichts zu zeigen).
+ *  - An empty return value gets NO stale marker (there is nothing to show).
  */
 export function formatContextUsage(meta: any, stale: boolean = false): string {
   try {

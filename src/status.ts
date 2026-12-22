@@ -1,8 +1,8 @@
 /**
- * Status-Präsenz (Spec Phase B / docs/spec-phase-b.md):
+ * Status presence (spec phase B / docs/spec-phase-b.md):
  * <cwd>/.mux/status.json — pro Agent EIN Eintrag, Writer pro Eintrag
- * (read-merge-write + atomarer Rename). Last-write-wins-Fenster wird für
- * Best-Effort-Präsenz toleriert (kein Korrektheits-Claim). Nie werfen.
+ * (read-merge-write + atomic rename). Last-write-wins windows are tolerated for
+ * best-effort presence (no correctness claim). Never throws.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -17,12 +17,12 @@ export type AgentStatus = {
   state: "idle" | "busy";
   since: string;
   /**
-   * Kontextauslastung (Spec Phase 1) — ADDITIV und optional: Einträge ohne
-   * dieses Feld (ältere Stände) bleiben vollständig gültig. Werter werden
-   * über statusUpsert() gesetzt; Quelle ist ausschließlich pi's
-   * ctx.getContextUsage() (siehe src/context-usage.ts, keine Eigen-Schätzung).
-   * tokens/percent dürfen null sein (nach Kompaktierung bis zur nächsten
-   * LLM-Antwort); `at` ist die ISO-Basis für die Stale-Prüfung.
+   * Context usage (spec phase 1) — ADDITIVE and optional: entries without
+   * this field (older states) stay fully valid. Values are set through
+   * statusUpsert(); the source is exclusively pi's ctx.getContextUsage()
+   * (see src/context-usage.ts, no own estimation). tokens/percent may be
+   * null (after a compaction until the next LLM answer); `at` is the ISO
+   * basis for the stale check.
    */
   usage?: ContextUsageMeta;
 };
@@ -47,10 +47,10 @@ function write(cwd: string, doc: Doc): void {
     const tmp = `${file(cwd)}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n");
     fs.renameSync(tmp, file(cwd));
-  } catch { /* Präsenz darf den Betrieb nie kippen */ }
+  } catch { /* presence must never break the runtime */ }
 }
 
-/** Eintrag anlegen/aktualisieren (nur der EIGENE Key wird angefasst). */
+/** Create/update an entry (only the OWN key is touched). */
 export function statusUpsert(cwd: string, name: string, patch: Partial<AgentStatus>): void {
   const doc = read(cwd);
   const prev = doc.agents[name] ?? ({} as AgentStatus);
@@ -70,7 +70,7 @@ export function statusRemove(cwd: string, name: string): void {
   write(cwd, doc);
 }
 
-/** Lesend für list_agents/Debug — niemals werfen. */
+/** Read-only for list_agents/debug — never throws. */
 export function statusRead(cwd: string): Record<string, AgentStatus> {
   return read(cwd).agents;
 }

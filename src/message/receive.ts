@@ -11,7 +11,7 @@ import type { SessionInfo } from "./session.ts";
 export type TalkState = {
   active: boolean;
   runBusy: boolean;
-  /** Gesehene msg-Ids (Dedup bei Redelivery — Spec Delivery v1). Ringpuffer. */
+  /** Seen msg ids (dedup on redelivery — spec Delivery v1). Ring buffer. */
   seen?: string[];
 };
 
@@ -76,9 +76,9 @@ export function stopReceiving(state: TalkState): void {
  *    triggerTurn:true guarantees a turn in both cases — no own pending
  *    queue, no parking, no double delivery.
  *
- * Phase B2: Frame mit `urgent: false` = „wenn du frei bist“ →
- * deliverAs:"followUp" (pi reiht HINTER den laufenden Run ein, statt
- * mid-run zu steuern) + triggerTurn:true für den Idle-Fall.
+ * Phase B2: a frame with `urgent: false` = "when you are free" →
+ * deliverAs:"followUp" (pi queues it BEHIND the running turn instead of
+ * steering mid-run) + triggerTurn:true for the idle case.
  */
 
 const SEEN_LIMIT = 200;
@@ -91,8 +91,8 @@ export function ingestFrame(raw: string, pi: any, state: TalkState, session: Ses
     const msg = JSON.parse(line.slice(6));
     // Never react to our own messages.
     if (msg.from === session.uuid || msg.from === session.name) continue;
-    // Dedup (at-least-once): Redelivery trägt DIESELBE id — ignorieren, wenn
-    // schon gesehen. Ack trotzdem senden (Server räumt die Outbox auf).
+    // Dedup (at-least-once): redelivery carries the SAME id — ignore it when
+    // already seen. Still send the ack (the server clears the outbox).
     if (msg.id) {
       state.seen ??= [];
       if (state.seen.includes(msg.id)) {
@@ -102,8 +102,8 @@ export function ingestFrame(raw: string, pi: any, state: TalkState, session: Ses
       state.seen.push(msg.id);
       if (state.seen.length > SEEN_LIMIT) state.seen.shift();
     }
-    // Phase B3: Context-Referenzen beim EMPFÄNGER einbacken (Empfänger-cwd,
-    // aktuelle Dateien) — Block VOR dem Reply-Note.
+    // Phase B3: embed context references at the RECIPIENT (recipient cwd,
+    // current files) — the block goes BEFORE the reply note.
     const ctxBlock = Array.isArray(msg.context) && msg.context.length > 0
       ? expandContextRefs(session.cwd ?? process.cwd(), msg.context)
       : "";

@@ -259,7 +259,7 @@ export function resolveMcpConfigs(mcpYamlText: string, names: string[]): Record<
   const out: Record<string, any> = {};
   try {
     if (!Array.isArray(names) || names.length === 0) return out;
-    // Spec mcp-yaml: nutzt den fokussierten Parser (parseMcpYaml) statt JSON.
+    // mcp-yaml spec: uses the focused parser (parseMcpYaml) instead of JSON.
     const servers = parseMcpYaml(mcpYamlText).mcpServers;
     if (!servers || typeof servers !== "object") return out;
     for (const raw of names) {

@@ -1,5 +1,5 @@
-# Demo orchestrator: führt ein kurzes Messaging-Demo-Gespräch mit den beiden
-# Workern (agent-a, agent-b) und schickt am Ende eine Telegram-Zusammenfassung.
+# Demo orchestrator: runs a short messaging demo conversation with the two
+# workers (agent-a, agent-b) and sends a Telegram summary at the end.
 Name: orchestrator
 tools:
   - message

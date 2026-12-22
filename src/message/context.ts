@@ -1,10 +1,10 @@
 /**
- * pi-mux message — Phase B3: Context-Referenzen (docs/spec-phase-b.md).
+ * pi-mux message — phase B3: context references (docs/spec-phase-b.md).
  * Extracted 1:1 from the former monolithic src/message.ts (Phase 1).
  *
- * Referenzen als "pfad" oder "pfad:start-end" (Zeilen inclusive, relativ zum
- * Empfänger-cwd). Gebundene Inlining: max. 40 Zeilen UND ~4 KB pro Referenz;
- * max. 3 Referenzen voll eingebacken, weitere nur als Referenzliste.
+ * References as "path" or "path:start-end" (lines inclusive, relative to the
+ * recipient cwd). Bounded inlining: max. 40 lines AND ~4 KB per reference;
+ * at most 3 references are embedded in full, the rest stay a reference list.
  * PURE Funktion (kein pi, kein fetch/Netzwerk) — deterministisch testbar.
  */
 import * as fs from "node:fs";
@@ -15,9 +15,9 @@ const CTX_MAX_BYTES = 4096;
 const CTX_MAX_EMBEDDED = 3;
 
 /**
- * Backt Context-Referenzen aus `refs` als Blöcke ein (leer = nichts).
- * Nicht auflösbar/abgelehnt/cap ⇒ Referenz bleibt als Textzeile sichtbar:
- * `[context] <ref> (not embedded: <grund>)`. Snapshot-Zeitstempel macht
+ * Embeds the context references from `refs` as blocks (empty = nothing).
+ * Unresolvable/rejected/capped ⇒ the reference stays visible as a text line:
+ * `[context] <ref> (not embedded: <reason>)`. The snapshot timestamp makes
  * wandernde Zeilennummern evident.
  */
 export function expandContextRefs(cwd: string, refs: string[], now: Date = new Date()): string {
@@ -28,15 +28,15 @@ export function expandContextRefs(cwd: string, refs: string[], now: Date = new D
   for (const raw of Array.isArray(refs) ? refs : []) {
     const ref = String(raw ?? "").trim();
     if (!ref) continue;
-    // "pfad:start-end" (Zeilen inclusive) oder reiner Pfad.
+    // "path:start-end" (lines inclusive) or a plain path.
     const m = /^(.+?):(\d+)-(\d+)$/.exec(ref);
     const filePath = m ? m[1] : ref;
     let start = m ? Number(m[2]) : 1;
     let count = m ? Number(m[3]) - Number(m[2]) + 1 : Infinity;
 
-    // Validierung: nur relativ, kein ..-Escape (Spec: kein absoluter Pfad).
+    // Validation: relative only, no ..-escape (spec: no absolute path).
     if (!filePath || path.isAbsolute(filePath) || filePath.split(/[\\/]/).includes("..")) {
-      out.push(`[context] ${ref} (not embedded: Pfad-Escape/absolut verboten)\n`);
+      out.push(`[context] ${ref} (not embedded: path escape/absolute path forbidden)\n`);
       continue;
     }
     if (embedded >= CTX_MAX_EMBEDDED) {
@@ -45,25 +45,25 @@ export function expandContextRefs(cwd: string, refs: string[], now: Date = new D
     }
     const abs = path.resolve(root, filePath);
     if (!abs.startsWith(root + path.sep)) {
-      out.push(`[context] ${ref} (not embedded: enthaelt .. aus cwd)\n`);
+      out.push(`[context] ${ref} (not embedded: contains .. outside cwd)\n`);
       continue;
     }
     let content: string;
     try { content = fs.readFileSync(abs, "utf8"); }
-    catch { out.push(`[context] ${ref} (not embedded: nicht gefunden/nicht lesbar)\n`); continue; }
+    catch { out.push(`[context] ${ref} (not embedded: not found/not readable)\n`); continue; }
 
     const lines = content.split("\n");
     if (start < 1) start = 1;
     if (!Number.isFinite(count) || count < 0) count = lines.length;
     const ranged = lines.slice(start - 1, start - 1 + count);
-    // Zeilen-Cap: mehr als 40 angefragt → Kürzung markieren.
+    // Line cap: more than 40 requested → mark the truncation.
     const slice = ranged.slice(0, CTX_MAX_LINES);
     if (slice.length === 0) {
       out.push(`[context] ${ref} (not embedded: Bereich leer/ausserhalb Dateiende)\n`);
       continue;
     }
-    // ~4 KB-Cap: ganze Zeilen bis zum Budget; passt schon die erste Zeile
-    // nicht → diese hart auf Byte-Grenze kürzen.
+    // ~4 KB cap: whole lines until the budget; if even the first line does not
+    // fit → hard-truncate it at the byte boundary.
     const kept: string[] = [];
     let bytes = 0;
     for (const line of slice) {

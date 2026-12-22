@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { muxPort, muxUrl, resolveNodeBin } from "./config.ts";
 
-// src/server.ts — eine Ebene über diesem Modul (src/message/).
+// src/server.ts — one level above this module (src/message/).
 const SERVER_TS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "server.ts");
 
 async function healthz(url = muxUrl(), timeoutMs = 1500): Promise<boolean> {

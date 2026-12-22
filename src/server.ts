@@ -10,17 +10,17 @@
  *   GET  /healthz              → { ok: true }
  *   GET  /sessions             → { sessions: [{uuid, name, space, pid, connectedSince}] }
  *   POST /msg {from,to,text,space,urgent,context} → { ok, id, delivered: [uuid], queued }
- *                                `urgent: false` = „wenn du frei bist“ —
- *                                wird transparent in Frame + Outbox
- *                                persistiert (Spec Phase B2).
- *                                `context: string[]` = Referenzen als
- *                                "pfad" oder "pfad:start-end" — wird
- *                                transparent in Frame + Outbox persistiert
- *                                (Spec Phase B3; Inlining beim Empfänger).
- *                                `targets: string[]` (+`room`) = bereits
- *                                client-seitig expandiertes Fanout (Spec
- *                                Phase C1 Rooms): je Ziel resolveTarget,
- *                                eine msg-Id, Offline → Outbox.
+ *                                `urgent: false` = "when you are free" —
+ *                                persisted transparently in frame + outbox
+ *                                (spec phase B2).
+ *                                `context: string[]` = references as
+ *                                "path" or "path:start-end" — persisted
+ *                                transparently in frame + outbox
+ *                                (spec phase B3; inlining at the recipient).
+ *                                `targets: string[]` (+`room`) = already
+ *                                client-side expanded fanout (spec
+ *                                phase C1 rooms): resolveTarget per target,
+ *                                one msg id, offline → outbox.
  *                                to = name/UUID prefix
  *                                Target offline → parked in the Outbox
  *                                (delivered: [] + queued: true, TTL 600s).
@@ -28,11 +28,11 @@
  *                                message ids from the target's outbox.
  *   POST /ingress/telegram {id, space, to, text, telegram:{chat_id,…}}
  *                                → externe Nachricht (Telegram-Poller, loopback)
- *                                direkt in die Delivery-Pipeline: resolveTarget
- *                                mit Space- + Family-Filter (wirksam — ein Ziel
- *                                mit `parent` wird mit 403 blockiert, nie still);
- *                                Offline → Outbox; klare Fehler statt Drop.
- *   GET  /events?uuid=&name=&space= → SSE stream; messages for the uuid as
+ *                                → external message (telegram poller, loopback)
+ *                                straight into the delivery pipeline:
+ *                                resolveTarget with space + family filter (effective —
+ *                                a target with `parent` is blocked with 403, never
+ *                                silently); offline → outbox; clear errors, no drops.
  *                                `data: {...}` frames, keepalives as comments.
  *                                On (re)connect the outbox is redelivered
  *                                first (same msg ids, queued: true).
@@ -192,12 +192,12 @@ async function handleMsg(req: IncomingMessage, res: ServerResponse): Promise<voi
   const text = String(body?.text ?? "");
   const space = body?.space ? String(body.space) : undefined;
   const parent = body?.parent ? String(body.parent) : undefined;
-  // Phase B2: `urgent` optional — nur bei explizitem false relevant
-  // (followUp-Modus beim Empfänger). Omitted/true = JETZT wie bisher
-  // (rückwärtskompatibel); das Feld wird nur bei false mitgesendet.
+  // Phase B2: `urgent` optional — only relevant for an explicit false
+  // (followUp mode at the recipient). Omitted/true = NOW as before
+  // (backwards compatible); the field is only sent for false.
   const urgent = body?.urgent === false ? false : undefined;
   // Phase B3: `context` optional — Referenzen ("pfad" / "pfad:start-end"),
-  // nur bei Nicht-leer setzen; Inlining passiert beim EMPFÄNGER.
+  // only set when non-empty; inlining happens at the RECIPIENT.
   const context = Array.isArray(body?.context) ? body.context.map((x: any) => String(x)).filter(Boolean) : [];
   const ctxField = context.length > 0 ? { context } : {};
   if (!from || !to || !text) return json(res, 400, { ok: false, error: "from, to, text required" });
@@ -205,11 +205,11 @@ async function handleMsg(req: IncomingMessage, res: ServerResponse): Promise<voi
   const id = randomUUID();
   const ts = new Date().toISOString();
 
-  // Phase C1 — Client-Expansion-Fanout: wenn `targets[]` gesetzt ist (z.B.
-  // von einem #room-Ziel expandiert), wird JEDES Ziel durch die bestehende
-  // resolveTarget-Pipeline geschickt (Space-/Familien-Filter greifen),
-  // Fanout UNTER EINER msg-Id; Offline-Ziele wandern in die Outbox
-  // (Delivery v1 gratis). `to` bleibt der Original-Zielstring (z.B. #room).
+  // Phase C1 — client-expansion fanout: when `targets[]` is set (e.g. expanded
+  // from a #room target), EVERY target goes through the existing
+  // resolveTarget pipeline (space/family filters apply), the fanout stays
+  // UNDER ONE msg id; offline targets move into the outbox
+  // (Delivery v1 for free). `to` stays the original target string (e.g. #room).
   if (Array.isArray(body?.targets) && body.targets.length > 0) {
     const room = body?.room ? String(body.room) : undefined;
     const msg = { id, ts, from, to, text, ...(urgent === false ? { urgent: false } : {}), ...ctxField, ...(room ? { room } : {}) };
@@ -221,8 +221,8 @@ async function handleMsg(req: IncomingMessage, res: ServerResponse): Promise<voi
       const t = rawT.trim();
       if (!t || seenT.has(t)) continue;
       seenT.add(t);
-      // Sicherheitsnetz: Sender bleibt raus (Client-Expansion entfernt ihn
-      // zwar schon, aber der Server verlässt sich nicht auf den Client).
+      // Safety net: the sender stays out (client expansion already removes it,
+      // but the server does not rely on the client).
       if (t.toLowerCase() === from.toLowerCase()) continue;
       const matches = resolveTarget(t, from, space, parent, undefined)
         .filter((c) => c.uuid !== from && c.name !== from);
@@ -339,8 +339,8 @@ function handleEvents(req: IncomingMessage, res: ServerResponse, url: URL): void
   req.on("error", close);
 }
 
-// Telegram-Ingress: Handler kommt aus src/telegram/ingress.ts (Factory mit
-// injizierten Server-Dependencies) — server.ts behält nur Route + Wiring.
+  // Telegram ingress: the handler comes from src/telegram/ingress.ts (a factory
+  // with injected server dependencies) — server.ts keeps only route + wiring.
 const handleIngressTelegram = createTelegramIngressHandler({
   conns, knownPeers, resolveTarget, resolveOffline, enqueue, json, readBody,
 });

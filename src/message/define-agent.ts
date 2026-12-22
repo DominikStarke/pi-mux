@@ -3,7 +3,7 @@
  *
  * Deterministic writer for pi-mux agent definitions.
  *
- *   User:  "erstelle einen Agent für Task X"
+ *   User:  "create an agent for task X"
  *     ↓    orchestrator calls define_agent with the YAML fields
  *   Tool:  writes <cwd>/agents/<name>.yaml  (fixed field order, atomic,
  *          idempotent — the SAME input ALWAYS produces the SAME bytes)

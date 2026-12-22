@@ -1,12 +1,11 @@
 /**
  * pi-mux message — client side: message tool, SSE receiving, session registration.
  *
- * Phase 1: Modularisierung — die Implementation liegt jetzt in cohesive
- * Modulen unter src/message/ (config, session, rooms, server-boot, client,
- * receive, format, context, tools). Diese Datei bleibt als
- * Kompatibilitäts-Barrel bestehen und re-exportiert die gesamte öffentliche
- * API unverändert, damit bestehende Imports (src/index.ts) und Tests
- * (test/test-message.mjs) unverändert funktionieren.
+ * Phase 1: modularisation — the implementation now lives in cohesive modules
+ * under src/message/ (config, session, rooms, server-boot, client, receive,
+ * format, context, tools). This file stays as a compatibility barrel and
+ * re-exports the whole public API unchanged, so existing imports (src/index.ts)
+ * and tests (test/test-message.mjs) keep working unchanged.
  *
  * Minimum implementation (originally modeled after the old swarm talk tool,
  * deliberately without tmux/registry/control/oneshot mechanisms):

@@ -3,8 +3,9 @@
  * Extracted 1:1 from the former monolithic src/message.ts (Phase 1).
  *
  * Membership DAUERHAFT in <cwd>/.mux/rooms/<name>.json = { members: [...] }.
- * Versand erfolgt per Client-Expansion: #room-Ziele werden LOKAL in ein
- * targets[]-Array-expanded; der Server fannt pro Ziel durch resolveTarget
+ * Sending happens through client expansion: #room targets are expanded
+ * LOCALLY into a targets[] array; the server fans out per target through
+ * resolveTarget
  * (Space/Familie greifen) — Server bleibt zustandslos.
  */
 import * as fs from "node:fs";
@@ -17,12 +18,12 @@ function roomFile(cwd: string, room: string): string {
 }
 
 /** Raum beitreten: append+dedup in <cwd>/.mux/rooms/<name>.json, atomic
- *  merge-write, wirft NIE (Auto-Join darf den Start nie kippen). */
+ *  merge-write, never throws (auto-join must never fail the start). */
 export function joinRooms(cwd: string, name: string, rooms: string[]): void {
   if (!name || !Array.isArray(rooms)) return;
   for (const room of rooms) {
     const r = String(room ?? "").trim();
-    if (!r || !ROOM_NAME_RE.test(r)) continue; // ungültige Namen überspringen
+    if (!r || !ROOM_NAME_RE.test(r)) continue; // skip invalid names
     try {
       const file = roomFile(cwd, r);
       let members: string[] = [];
@@ -38,8 +39,8 @@ export function joinRooms(cwd: string, name: string, rooms: string[]): void {
   }
 }
 
-/** #room-Ziel auflösen: Mitglieder aus <cwd>/.mux/rooms/<room>.json, ohne
- *  den Sender selbst. Pure (nur fs) — Fehler als { ok:false, error }.
+/** Resolve a #room target: members from <cwd>/.mux/rooms/<room>.json, without
+ *  the sender itself. Pure (fs only) — errors as { ok:false, error }.
  *  Unbekannter Raum (Datei fehlt/leer) → Fehler „unknown room #name". */
 export function expandRoomTarget(cwd: string, room: string, selfName: string): { ok: true; members: string[] } | { ok: false; error: string } {
   const r = String(room ?? "").trim();

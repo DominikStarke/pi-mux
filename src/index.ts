@@ -45,7 +45,7 @@ import {
 export default function (pi: ExtensionAPI) {
   let session: SessionInfo | null = null;
   let state: TalkState = { active: false, runBusy: false };
-  // Unsubscribe des Telegram-Pairing-Widget-Listeners (session_shutdown).
+  // Unsubscribe of the telegram pairing widget listener (session_shutdown).
   let telegramWidgetDispose: (() => void) | null = null;
   // Active agent definition (MUX_AGENT) — set at session_start and
   // read by the before_agent_start handler.
@@ -95,8 +95,8 @@ export default function (pi: ExtensionAPI) {
   // filter via the tools: list).
   registerWebTools(pi);
   // Telegram tool (src/tools/telegram.ts): registriert ab TELEGRAM_BOT_TOKEN
-  // (First-Chat-Fix: Pairing-Tools mit Token allein; send/invite melden
-  // Konfigurationsfehler beim Call, ohne Ziel-Chat konfiguriert).
+  // (first-chat fix: pairing tools with the token alone; send/invite report a
+  // configuration error at call time, no target chat configured).
   registerTelegramTools(pi, Type);
 
   // Render incoming messages cleanly: instead of a "[mux-message]" header +
@@ -230,8 +230,8 @@ export default function (pi: ExtensionAPI) {
       state: "idle", since: session.startedAt,
     });
     publishContextUsage(ctx);
-    // Rooms (Spec Phase C1): Auto-Join — jedem rooms:-Feld der Def beitreten
-    // (append+dedup, atomic, wirft nie; Membership ist dauerhaft).
+    // Rooms (spec phase C1): auto-join — join every rooms: field of the def
+    // (append+dedup, atomic, never throws; membership is durable).
     if (name && agentDef?.rooms?.length) joinRooms(cwd, name, agentDef.rooms);
     // Cosmetics (NOT a resume mechanism): pi's own /resume picker and the
     // status line show the agent name.

@@ -38,7 +38,7 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
       if (!s) return { content: [{ type: "text", text: "Error: no mux session registered." }], details: {} };
       try {
         // Phase C1: #room-Ziele expandieren LOKAL zu targets[] (Client-Expansion —
-        // der Server fannt pro Ziel durch resolveTarget; Space/Familie greifen dort).
+        // the server fans out per target through resolveTarget; space/family apply there).
         let targets: string[] | undefined;
         let room: string | undefined;
         const targetStr = String(input.target);
@@ -97,9 +97,9 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
           ? peers.map((x: any) => {
               const st = statusMap[x.name];
               const status = st ? ` [${st.state}${st.since ? ` since ${age(st.since)}` : ""}]` : "";
-              // Kontextauslastung: frische Werte direkt, ältere (>15 min) als
+              // Context usage: fresh values directly, older ones (>15 min) as
               // LETZTER BEKANNTER Wert mit `· stale` markiert (idle Agents sollen
-              // ihre Anzeige behalten). Fehlend/ungültig (kein Fenster, alles null)
+              // they keep their display). Missing/invalid (no window, all null)
               // ⇒ Feld weg — nie ein Fehler.
               const usageMeta = st?.usage;
               const usage = usageMeta ? formatContextUsage(usageMeta, isStaleUsage(usageMeta)) : "";
@@ -138,7 +138,7 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
   });
 
   // ─── Phase C2: Handoff-Tools (docs/spec-phase-c.md, docs/spec-handoffs.md) ────
-  // Bewusst am ENDE von registerTalk: separates Hunk für saubere Merges.
+  // Deliberately at the END of registerTalk: a separate hunk for clean merges.
 
   pi.registerTool({
     name: "save_handoff",

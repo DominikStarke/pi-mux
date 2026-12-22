@@ -92,7 +92,7 @@ export async function pollRoutedUpdates(opts: {
   timeoutMs?: number;
   limit?: number;
   /** Start-Offset; undefined ⇒ zentral gelesen. OFFSET_SKIP_BACKLOG ⇒ Backlog
-   *  verwerfen (Offset weiterschieben, OHNE Zustellung). */
+   *  drop the backlog (advance the offset, WITHOUT delivering). */
   offset?: number;
 }): Promise<RouterResult> {
   const dir = opts.dir ?? defaultRegistryDir();

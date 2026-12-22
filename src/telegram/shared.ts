@@ -91,7 +91,7 @@ export function addChatToAllowlist(cwd: string, chatId: unknown): { ok: boolean;
   return { ok: true };
 }
 
-// ─── Reply-Mapping (EINE Datei, geteilt von Tool + Poller) ───────────────────
+// ─── Reply mapping (ONE file, shared by tool + poller) ───────────────────────
 // <cwd>/.mux/telegram-replies.json = { entries: { "<chat_id>:<message_id>": {chat_id, ts} } }
 // IMPORTANT: a Telegram message_id is only unique PER CHAT — the key is
 // therefore chat_id+message_id; resolve checks the chat explicitly (no guessing
