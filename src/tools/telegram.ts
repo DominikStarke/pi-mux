@@ -119,6 +119,11 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
       const replyTo = input?.reply_to_message_id != null ? String(input.reply_to_message_id).trim() : "";
       if (group) {
+        // Auch der Gruppen-Chat selbst muss zum Claim passen: wird er von einem
+        // anderen Workspace geclaimt oder als ambivalent markiert, ist Senden deny
+        // (kein Claim ⇒ die Bindung bleibt massgeblich).
+        const groupDenial = claimDenial(cwd(), group.chatId);
+        if (groupDenial) return { content: [{ type: "text", text: `Telegram send failed: ${groupDenial}.` }], details: {} };
         if (explicit && explicit !== group.chatId) {
           return { content: [{ type: "text", text: `Telegram send failed: this workspace is bound to group ${group.chatId} — after a group confirmation only that group is used.` }], details: {} };
         }
@@ -188,6 +193,10 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       let chat: string | null = null;
       const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
       const group = readGroupBinding(cwd());
+      if (group) {
+        const groupDenial = claimDenial(cwd(), group.chatId);
+        if (groupDenial) return { content: [{ type: "text", text: `Invite link failed: ${groupDenial}.` }], details: {} };
+      }
       if (explicit) {
         if (group && explicit !== group.chatId) {
           return { content: [{ type: "text", text: `Invite link failed: this workspace is bound to group ${group.chatId} — only that group is used after a group confirmation.` }], details: {} };

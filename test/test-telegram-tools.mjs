@@ -279,6 +279,31 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   process.env.TELEGRAM_GROUP_MODE = "0";
   process.chdir(prevFcCwd);
 
+  // Review-Fund: der Gruppen-Chat selbst muss zum Claim passen.
+  {
+    const { routerDirForToken, claimChat } = await import("../src/telegram/registry.ts");
+    const fcCwd2 = mkCwd(); const back = process.cwd(); process.chdir(fcCwd2);
+    const gdirY = routerDirForToken("GROUPTOOLTOKEN", mkCwd());
+    process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdirY);
+    process.env.TELEGRAM_GROUP_MODE = "1";
+    // Bindung im Workspace + Claim eines ANDEREN Workspaces für dieselbe Gruppe.
+    const { writeFileSync, mkdirSync } = await import("node:fs");
+    mkdirSync(path.join(fcCwd2, ".mux"), { recursive: true });
+    writeFileSync(path.join(fcCwd2, ".mux", "telegram-group.json"), JSON.stringify({ space: (await import("../src/message/session.ts")).computeSpaceId(fcCwd2), chatId: "-700", kind: "group", confirmedAt: new Date().toISOString() }));
+    claimChat("/other", { space: "sp-fremd", chatId: "-700", kind: "group", source: "group-binding" }, gdirY);
+    sends.length = 0;
+    globalThis.fetch = sendFetch();
+    const rr = await pi.tools.telegram_send.execute("g12", { text: "gruppe" });
+    check("GROUP: Gruppen-Chat von fremdem Workspace geclaimt → deny", rr.details?.ok !== true && /belongs to another workspace/.test(rr.content[0].text), rr.content[0].text);
+    // Kein Claim ⇒ die Bindung bleibt massgeblich (Send geht).
+    const { restoreChatClaim } = await import("../src/telegram/registry.ts");
+    restoreChatClaim("-700", null, gdirY);
+    sends.length = 0;
+    const rr2 = await pi.tools.telegram_send.execute("g13", { text: "gruppe" });
+    check("GROUP: ohne Claim bleibt die Bindung massgeblich", rr2.details?.ok === true && sends[0]?.chat_id === "-700");
+    process.chdir(back);
+  }
+
   globalThis.fetch = realFetch;
   process.chdir(prevCwd);
   if (saved.tok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = saved.tok;
