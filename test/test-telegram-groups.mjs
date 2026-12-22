@@ -6,8 +6,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { computeSpaceId } from "../src/message/session.ts";
-import { noteChatHealth, readRegistry, registerPairToken, lookupStartToken, tokenIndexHash, readChatHealth, claimChat } from "../src/telegram/registry.ts";
-import { createPairing, readWorkspacePairing, confirmPairing, consumePairing } from "../src/telegram/shared.ts";
+import { noteChatHealth, readRegistry, registerPairToken, resolveChat, claimChat, lookupStartToken, tokenIndexHash, readChatHealth } from "../src/telegram/registry.ts";
+import { createPairing, readWorkspacePairing, confirmPairing, consumePairing, readPairingState, markPairingProposed } from "../src/telegram/shared.ts";
 import {
   createGroupStart, peekGroupStart, consumeGroupStart, markGroupProposed, readGroupStartState,
   readGroupBinding, confirmGroupBinding, ensureGroupStart, groupOnboardingState, legacyStatus,
@@ -188,6 +188,65 @@ const tgFetch = (handler) => async (url) => {
   const state2 = await groupOnboardingState(mk(), { dir, getUsername: async () => null });
   check("STATE: token-only ohne Username", state2.kind === "token-only");
 }
+
+// ─── 7. Review-Fixes: Confirm-Reihenfolge, Claims, Admin fail-closed ─────────
+{
+  // (A1) Kollision beim Confirm ⇒ KEIN Bindungs-Artefakt, Legacy bleibt aktiv.
+  const dir = mk(); const cwd = mk(); const space = computeSpaceId(cwd);
+  createPairing(cwd);
+  const ps = readPairingStateLocal(cwd);
+  consumePairing(cwd, ps.token); markPairPair(cwd, "-424242");
+  confirmPairing(cwd, "-424242", space);
+  syncWorkspaceClaims(cwd, { dir });
+  const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-888");
+  claimChat("/other", { space: "sp-anderer", chatId: "-888", kind: "group", source: "group-binding" }, dir);
+  const coll = await confirmGroupBinding(cwd, "-888", { dir, adminCheck: async () => ({ ok: true, admin: true }) });
+  check("CONFIRM-FIX: Kollision → Fehler", coll.ok === false && /claimed by another/.test(coll.error ?? ""), coll.error);
+  check("CONFIRM-FIX: Kollision → keine Gruppen-Bindung", readGroupBinding(cwd) === null);
+  check("CONFIRM-FIX: Kollision → Legacy bleibt aktiv (kein disable)", legacyStatus(cwd).legacyDisabled === false && readRegistry(dir).chats["-424242"]?.disabled !== true);
+  check("CONFIRM-FIX: Kollision → Start-State bleibt pending", readGroupStartState(cwd).pending === true);
+
+  // (A2) Session-Start nach Confirm re-enabled den deaktivierten Chat nicht.
+  const dir2 = mk(); const cwd2 = mk(); const space2 = computeSpaceId(cwd2);
+  createPairing(cwd2);
+  const ps2 = readPairingStateLocal(cwd2); consumePairing(cwd2, ps2.token); markPairPair(cwd2, "-424242");
+  confirmPairing(cwd2, "-424242", space2);
+  syncWorkspaceClaims(cwd2, { dir: dir2 });
+  const st2 = createGroupStart(cwd2); consumeGroupStart(cwd2, st2.token); markGroupProposed(cwd2, "-700");
+  await confirmGroupBinding(cwd2, "-700", { dir: dir2, adminCheck: async () => ({ ok: true, admin: true }) });
+  check("SYNC-FIX: nach Confirm disabled", resolveChatLocal("-424242", dir2).reason === "disabled");
+  syncWorkspaceClaims(cwd2, { dir: dir2 }); // mehrfach, wie bei jedem Session-Start
+  syncWorkspaceClaims(cwd2, { dir: dir2 });
+  check("SYNC-FIX: syncWorkspaceClaims re-enabled NICHT", resolveChatLocal("-424242", dir2).reason === "disabled");
+  check("SYNC-FIX: Gruppen-Claim bleibt", resolveChatLocal("-700", dir2).ok === true && resolveChatLocal("-700", dir2).space === space2);
+
+  // (A3) Admin-Prüfung ohne Token → fail-closed.
+  const dir3 = mk(); const cwd3 = mk();
+  const st3 = createGroupStart(cwd3); consumeGroupStart(cwd3, st3.token); markGroupProposed(cwd3, "-555");
+  const savedTok = process.env.TELEGRAM_BOT_TOKEN; delete process.env.TELEGRAM_BOT_TOKEN;
+  const noTok = await confirmGroupBinding(cwd3, "-555", { dir: dir3 });
+  check("ADMIN-FIX: ohne Bot-Token → fail-closed, keine Bindung", noTok.ok === false && /TELEGRAM_BOT_TOKEN/.test(noTok.error ?? "") && readGroupBinding(cwd3) === null, noTok.error);
+  const brokenAdmin = await confirmGroupBinding(cwd3, "-555", { dir: dir3, token: "T", adminCheck: async () => ({ ok: false, admin: false, error: "x" }) });
+  check("ADMIN-FIX: Rechteprüfung fehlgeschlagen → keine Bindung", brokenAdmin.ok === false && readGroupBinding(cwd3) === null);
+  if (savedTok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = savedTok;
+
+  // (A3) Tokenvergleich konstant Zeit: gleiches Format, fremdes Ende → kein Treffer.
+  const cwd4 = mk();
+  const st4 = createGroupStart(cwd4, 60_000);
+  const wrong = st4.token.slice(0, 14) + (st4.token[14] === "a" ? "b" : "a") + st4.token[15];
+  check("TOKEN-FIX: peek lehnt fast-gleichen Token ab", peekGroupStart(cwd4, st4.token) === true && peekGroupStart(cwd4, wrong) === false);
+  check("TOKEN-FIX: consume lehnt fast-gleichen Token ab", consumeGroupStart(cwd4, wrong) === false && consumeGroupStart(cwd4, st4.token) === true);
+
+  // (A3) Registry-Schreibfehler ⇒ kein nicht routbarer Link.
+  const dirBad = mk();
+  fs.mkdirSync(path.join(dirBad, "registry.json")); // Registry-Datei ist ein Ordner ⇒ rename scheitert
+  const bad = await ensureGroupStart(mk(), { dir: dirBad, getUsername: async () => "muxbot" });
+  check("REGISTRY-FIX: Registry nicht schreibbar → status error, kein Link", bad.status === "error" && !bad.link, JSON.stringify(bad));
+}
+
+function readPairingStateLocal(cwd) { return readPairingState(cwd); }
+function markPairPair(cwd, chat) { markPairingProposed(cwd, chat); }
+function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
 
 console.log(failures === 0 ? "\nALL GROUP TESTS PASSED" : `\n${failures} GROUP TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

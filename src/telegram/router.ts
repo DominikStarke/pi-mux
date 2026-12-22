@@ -21,7 +21,7 @@ import { computeSpaceId } from "../message/session.ts";
 import { redactSecret, recordReply, consumePairing, markPairingProposed, inboundFrameText, isChatAllowed } from "./shared.ts";
 import {
   readRegistry, resolveChat, noteChatHealth, readChatHealth, lookupStartToken, lookupPairToken, removeStartToken,
-  removePairToken, readCentralOffset, writeCentralOffset, readRouterState, telegramGlobalDir, OFFSET_SKIP_BACKLOG,
+  removePairToken, readCentralOffset, writeCentralOffset, readRouterState, defaultRegistryDir, OFFSET_SKIP_BACKLOG,
 } from "./registry.ts";
 import { consumeGroupStart, markGroupProposed, readGroupBinding } from "./group.ts";
 
@@ -88,7 +88,7 @@ export async function pollRoutedUpdates(opts: {
    *  verwerfen (Offset weiterschieben, OHNE Zustellung). */
   offset?: number;
 }): Promise<RouterResult> {
-  const dir = opts.dir ?? telegramGlobalDir();
+  const dir = opts.dir ?? defaultRegistryDir();
   const c: Ctx = {
     f: opts.fetchImpl ?? ((globalThis as any).fetch as typeof fetch),
     serverUrl: opts.serverUrl ?? `http://127.0.0.1:${Number(process.env.MUX_PORT || 9417)}`,
@@ -243,7 +243,7 @@ export function checkGroupHealth(cwd: string, opts: {
   space?: string;
   routerFreshMs?: number;
 } = {}): GroupHealth {
-  const dir = opts.dir ?? telegramGlobalDir();
+  const dir = opts.dir ?? defaultRegistryDir();
   const space = opts.space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
   const now = opts.now ?? (() => Date.now());
   const alive = opts.pidAlive ?? (() => true);

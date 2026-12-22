@@ -30,8 +30,9 @@ import { computeSpaceId } from "../message/session.ts";
 import { tgApi } from "./api.ts";
 import { acquireLock, releaseLockIfOwner } from "./lock.ts";
 import { readWorkspacePairing } from "./shared.ts";
+import { timingSafeEqual } from "node:crypto";
 import {
-  claimChat, disableChat, registerStartToken, removeStartToken, telegramGlobalDir, tokenIndexHash,
+  claimChat, disableChat, registerStartToken, removeStartToken, defaultRegistryDir, tokenIndexHash,
 } from "./registry.ts";
 
 export const GROUP_START_TTL_MS = 10 * 60 * 1000;
@@ -85,19 +86,26 @@ export function createGroupStart(cwd: string, ttlMs = GROUP_START_TTL_MS): { tok
   return { token, expiresAt };
 }
 
-/** Formal gültiger Token (nicht abgelaufen, nicht consumiert) — reine Prüfung. */
+function sameToken(a: string, b: string): boolean {
+  const x = Buffer.from(String(a ?? ""));
+  const y = Buffer.from(String(b ?? ""));
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/** Formal gültiger Token (nicht abgelaufen, nicht consumiert) — reine Prüfung.
+ *  Vergleich konstant Zeit (wie das private Pairing). */
 export function peekGroupStart(cwd: string, token: unknown): boolean {
   const t = String(token ?? "").trim();
   const doc = readGroupStartState(cwd);
   if (!t || !doc?.token || doc.consumed || typeof doc.expiresAt !== "number" || Date.now() > doc.expiresAt) return false;
-  return doc.token === t;
+  return sameToken(doc.token, t);
 }
 
 /** Token consumieren (erst nach erfolgreichem Proposal-Ingress aufrufen). */
 export function consumeGroupStart(cwd: string, token: unknown): boolean {
   const t = String(token ?? "").trim();
   const doc = readGroupStartState(cwd);
-  if (!t || !doc?.token || doc.consumed || Date.now() > Number(doc.expiresAt ?? 0) || doc.token !== t) return false;
+  if (!t || !doc?.token || doc.consumed || Date.now() > Number(doc.expiresAt ?? 0) || !sameToken(doc.token, t)) return false;
   writeJsonAtomic(groupStartFile(cwd), { ...doc, consumed: true });
   return true;
 }
@@ -150,7 +158,7 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   dir?: string;
 } = {}): Promise<ConfirmResult> {
   const chat = validId(chatId);
-  const dir = opts.dir ?? telegramGlobalDir();
+  const dir = opts.dir ?? defaultRegistryDir();
   const space = opts.space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
   if (!chat) return { ok: false, error: "invalid chat_id" };
   const doc = readGroupStartState(cwd);
@@ -158,24 +166,30 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
     return { ok: false, error: "no pending group proposal for this chat" };
   }
   if (readGroupBinding(cwd, space)) return { ok: false, error: "group already confirmed for this workspace" };
-  const adminCheck = opts.adminCheck ?? ((t: string, c: string) => checkGroupAdmin(t, c));
+  // Admin-/Rechteprüfung ist PFlicht: ohne Bot-Token kann sie nicht laufen ⇒
+  // fail-closed (kein Bestätigen auf Verdacht).
   const botToken = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
-  if (botToken) {
-    const admin = await adminCheck(botToken, chat);
-    if (!admin.ok) return { ok: false, error: `cannot verify bot rights: ${admin.error}` };
-    if (!admin.admin) return { ok: false, error: "bot is not admin/creator in that chat — add it as admin first" };
+  if (!botToken) return { ok: false, error: "TELEGRAM_BOT_TOKEN fehlt — Bot-Rechte können nicht geprüft werden (fail-closed)" };
+  const adminCheck = opts.adminCheck ?? ((t: string, c: string) => checkGroupAdmin(t, c));
+  const admin = await adminCheck(botToken, chat);
+  if (!admin.ok) return { ok: false, error: `cannot verify bot rights: ${admin.error}` };
+  if (!admin.admin) return { ok: false, error: "bot is not admin/creator in that chat — add it as admin first" };
+
+  // Claim ZUERCH setzen: bei einer Kollision darf KEIN Bindungs-Artefakt und
+  // keine Legacy-Deaktivierung zurückbleiben (der Chat bleibt wie er war).
+  const claim = claimChat(cwd, { space, chatId: chat, kind: "group", source: "group-binding" }, dir);
+  if (!claim.ok && claim.reason === "collision") {
+    return { ok: false, error: `chat ${chat} is claimed by another workspace (conflict — denied for everyone)` };
   }
-  // Bindung schreiben + Legacy-Bindung dieses Workspaces deaktivieren.
+  if (!claim.ok) return { ok: false, error: "registry claim failed — group not bound (retry)" };
+
+  // Erst jetzt schreiben: Bindung, Start-State, Legacy-Deaktivierung.
   const legacy = readWorkspacePairing(cwd, space);
   const legacyDisabled = legacy && legacy.chatId !== chat ? { chatId: legacy.chatId, disabledAt: new Date().toISOString() } : undefined;
   writeJsonAtomic(groupBindingFile(cwd), {
     space, chatId: chat, kind: "group", confirmedAt: new Date().toISOString(), ...(legacyDisabled ? { legacyDisabled } : {}),
   });
   writeJsonAtomic(groupStartFile(cwd), { ...doc, pending: false, confirmed: true, chatId: chat });
-  const claim = claimChat(cwd, { space, chatId: chat, kind: "group", source: "group-binding" }, dir);
-  if (!claim.ok && claim.reason === "collision") {
-    return { ok: false, error: `chat ${chat} is claimed by another workspace (conflict — denied for everyone)` };
-  }
   if (legacyDisabled) {
     disableChat(space, legacyDisabled.chatId, "superseded-by-group", dir);
     const binding = readGroupBinding(cwd, space);
@@ -210,7 +224,7 @@ export async function ensureGroupStart(cwd: string, opts?: {
   lockDir?: string;
 }): Promise<EnsureGroupResult> {
   const now = opts?.now ?? (() => Date.now());
-  const dir = opts?.dir ?? telegramGlobalDir();
+  const dir = opts?.dir ?? defaultRegistryDir();
   const space = computeSpaceId(path.resolve(String(cwd ?? "")));
   try {
     const binding = readGroupBinding(cwd, space);
@@ -227,7 +241,11 @@ export async function ensureGroupStart(cwd: string, opts?: {
         const created = createGroupStart(cwd);
         token = created.token; expiresAt = created.expiresAt;
       }
-      registerStartToken(token!, cwd, space, Math.max(1000, Number(expiresAt) - Date.now()), dir);
+      const indexed = registerStartToken(token!, cwd, space, Math.max(1000, Number(expiresAt) - Date.now()), dir);
+      if (!indexed) {
+        // Ohne Registry-Eintrag wäre der Link nicht routbar → kein Link anzeigen.
+        return { status: "error", reason: "Registry-Claim fehlgeschlagen — Link wäre nicht routbar" };
+      }
       const getUsername = opts?.getUsername ?? (async () => {
         const botToken = opts?.token ?? process.env.TELEGRAM_BOT_TOKEN;
         return botToken ? (await import("./api.ts")).getBotUsername(botToken) : null;
@@ -316,7 +334,7 @@ export type ClaimSyncResult = { group?: string; legacy?: string; collision?: boo
  * (default-deny für alle) — kein last-/first-writer.
  */
 export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: string } = {}): ClaimSyncResult {
-  const dir = opts.dir ?? telegramGlobalDir();
+  const dir = opts.dir ?? defaultRegistryDir();
   const space = opts.space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
   const out: ClaimSyncResult = { space };
   const binding = readGroupBinding(cwd, space);
@@ -327,7 +345,13 @@ export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: s
   }
   const legacy = readWorkspacePairing(cwd, space);
   if (legacy && legacy.chatId !== binding?.chatId) {
-    const res = claimChat(cwd, { space, chatId: legacy.chatId, kind: "private", source: "workspace-file" }, dir);
+    // Eine in der Bindung dokumentierte Legacy-Deaktivierung wird RESPEKTIERT —
+    // ein Session-Start re-enabled keinen deaktivierten Chat.
+    const superseded = binding?.legacyDisabled?.chatId === legacy.chatId;
+    const res = claimChat(cwd, {
+      space, chatId: legacy.chatId, kind: "private", source: "workspace-file",
+      disabled: !!superseded, ...(superseded ? { disabledReason: "superseded-by-group" } : {}),
+    }, dir);
     out.legacy = legacy.chatId;
     if (!res.ok && res.reason === "collision") out.collision = true;
   }

@@ -18,7 +18,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
-import { globalLockDir } from "./shared.ts";
+import { globalLockDir, tokenHash } from "./shared.ts";
 import { acquireLock, releaseLockIfOwner, type LockData } from "./lock.ts";
 
 export const REGISTRY_VERSION = 1;
@@ -65,19 +65,34 @@ export type Registry = {
 export function telegramGlobalDir(): string {
   return globalLockDir();
 }
-export function registryFile(dir = telegramGlobalDir()): string {
+
+/**
+ * Registry-/Offset-/State-Verzeichnis PRO BOT-TOKEN (Review B7): vorher waren
+ * Registry, Offset, Migration und Router-State über alle Tokens geteilt — ein
+ * zweiter Bot hätte die Claims/Offsets des ersten überschrieben. Der globale
+ * Lock bleibt pro Token (Dateiname = Token-Hash), liegt aber in `base`.
+ */
+export function routerDirForToken(token?: string | null, base = globalLockDir()): string {
+  const t = String(token ?? "").trim();
+  return t ? path.join(base, tokenHash(t)) : base;
+}
+/** Default-Registry-Dir: pro Token, ohne Token die Basis (Tests/Legacy). */
+export function defaultRegistryDir(): string {
+  return routerDirForToken(process.env.TELEGRAM_BOT_TOKEN);
+}
+export function registryFile(dir = defaultRegistryDir()): string {
   return path.join(dir, "registry.json");
 }
-export function registryLockFile(dir = telegramGlobalDir()): string {
+export function registryLockFile(dir = defaultRegistryDir()): string {
   return path.join(dir, "registry.lock");
 }
-export function centralOffsetFile(dir = telegramGlobalDir()): string {
+export function centralOffsetFile(dir = defaultRegistryDir()): string {
   return path.join(dir, "offset.json");
 }
-export function migrationFile(dir = telegramGlobalDir()): string {
+export function migrationFile(dir = defaultRegistryDir()): string {
   return path.join(dir, "migration.json");
 }
-export function routerStateFile(dir = telegramGlobalDir()): string {
+export function routerStateFile(dir = defaultRegistryDir()): string {
   return path.join(dir, "router-state.json");
 }
 
@@ -96,7 +111,7 @@ function emptyRegistry(): Registry {
 }
 
 /** Registry lesen — fehlend/kaputt ⇒ leere Registry (nie werfen). */
-export function readRegistry(dir = telegramGlobalDir()): Registry {
+export function readRegistry(dir = defaultRegistryDir()): Registry {
   const doc = readJson(registryFile(dir));
   const base = emptyRegistry();
   if (!doc || typeof doc !== "object") return base;
@@ -135,7 +150,7 @@ export function mutateRegistry<T>(dir: string, fn: (reg: Registry) => T): { ok: 
 // ─── Workspace-Registrierung ──────────────────────────────────────────────────
 
 /** Workspace im Registry-Eintrag veröffentlichen (Router liest pro Durchlauf). */
-export function registerWorkspace(cwd: string, info: { space: string; routeTo?: string; tokenHash: string; pid?: number }, dir = telegramGlobalDir()): boolean {
+export function registerWorkspace(cwd: string, info: { space: string; routeTo?: string; tokenHash: string; pid?: number }, dir = defaultRegistryDir()): boolean {
   try {
     const res = mutateRegistry(dir, (reg) => {
       reg.workspaces[info.space] = {
@@ -151,7 +166,7 @@ export function registerWorkspace(cwd: string, info: { space: string; routeTo?: 
   } catch { return false; }
 }
 
-export function listWorkspaces(dir = telegramGlobalDir()): WorkspaceEntry[] {
+export function listWorkspaces(dir = defaultRegistryDir()): WorkspaceEntry[] {
   return Object.values(readRegistry(dir).workspaces ?? {});
 }
 
@@ -165,7 +180,7 @@ export type ClaimResult = { ok: boolean; reason?: "collision" | "disabled"; clai
  * anderer Workspace denselben Chat ein ⇒ `ambiguous` (default-deny für ALLE),
  * kein last-/first-writer.
  */
-export function claimChat(cwd: string, info: { space: string; chatId: string; kind: "group" | "private"; source: ChatClaim["source"]; disabled?: boolean; disabledReason?: string }, dir = telegramGlobalDir()): ClaimResult {
+export function claimChat(cwd: string, info: { space: string; chatId: string; kind: "group" | "private"; source: ChatClaim["source"]; disabled?: boolean; disabledReason?: string }, dir = defaultRegistryDir()): ClaimResult {
   const chatId = String(info.chatId ?? "").trim();
   if (!chatId) return { ok: false, reason: "disabled" };
   try {
@@ -178,9 +193,14 @@ export function claimChat(cwd: string, info: { space: string; chatId: string; ki
         return { ok: false, reason: "collision", claim: reg.chats[chatId] };
       }
       if (existing?.ambiguous && existing.space === info.space) return { ok: true, reason: "collision", claim: existing };
+      // Ein bestehender Deaktivierungs-Claim wird NIEMALS still re-enabled: nur
+      // ein expliziter `disabled:false`-Aufrufer darf ihn heben (grp. Confirm).
+      const keepDisabled = !!existing?.disabled && info.disabled !== false;
+      const disabled = keepDisabled ? true : !!info.disabled;
       reg.chats[chatId] = {
         space: info.space, cwd: path.resolve(String(cwd ?? "")), kind: info.kind, source: info.source,
-        disabled: !!info.disabled, ...(info.disabledReason ? { disabledReason: info.disabledReason } : {}),
+        disabled,
+        ...(disabled ? { disabledReason: keepDisabled ? existing?.disabledReason : info.disabledReason } : {}),
         ambiguous: false, updatedAt: now,
       };
       return { ok: true, claim: reg.chats[chatId] };
@@ -190,7 +210,7 @@ export function claimChat(cwd: string, info: { space: string; chatId: string; ki
 
 /** Legacy-Claim eines Workspaces deaktivieren (nach Gruppen-Confirm): der
  *  globale Chat wird inbound NICHT mehr beliefert. Nur für eigene spaces. */
-export function disableChat(space: string, chatId: string, reason = "superseded-by-group", dir = telegramGlobalDir()): boolean {
+export function disableChat(space: string, chatId: string, reason = "superseded-by-group", dir = defaultRegistryDir()): boolean {
   const chat = String(chatId ?? "").trim();
   if (!chat) return false;
   try {
@@ -209,7 +229,7 @@ export type ChatResolution =
   | { ok: false; reason: "unknown" | "ambiguous" | "disabled" };
 
 /** chat_id → Workspace. Unbekannt, ambivalent oder deaktiviert ⇒ deny. */
-export function resolveChat(chatId: unknown, dir = telegramGlobalDir()): ChatResolution {
+export function resolveChat(chatId: unknown, dir = defaultRegistryDir()): ChatResolution {
   const chat = String(chatId ?? "").trim();
   const claim = readRegistry(dir).chats?.[chat];
   if (!claim) return { ok: false, reason: "unknown" };
@@ -219,7 +239,7 @@ export function resolveChat(chatId: unknown, dir = telegramGlobalDir()): ChatRes
 }
 
 /** Health-Signal (my_chat_member): Bot-Status im Chat — NIE Routing-Quelle. */
-export function noteChatHealth(chatId: unknown, info: { adminOk: boolean; note?: string }, dir = telegramGlobalDir()): void {
+export function noteChatHealth(chatId: unknown, info: { adminOk: boolean; note?: string }, dir = defaultRegistryDir()): void {
   const chat = String(chatId ?? "").trim();
   if (!chat) return;
   try {
@@ -229,7 +249,7 @@ export function noteChatHealth(chatId: unknown, info: { adminOk: boolean; note?:
   } catch { /* Health ist best effort */ }
 }
 
-export function readChatHealth(chatId: unknown, dir = telegramGlobalDir()): HealthEntry | null {
+export function readChatHealth(chatId: unknown, dir = defaultRegistryDir()): HealthEntry | null {
   return readRegistry(dir).health?.[String(chatId ?? "").trim()] ?? null;
 }
 
@@ -251,26 +271,26 @@ function indexToken(bucket: "startTokens" | "pairTokens", token: string, cwd: st
   } catch { return false; }
 }
 
-export function registerStartToken(token: string, cwd: string, space: string, ttlMs = TOKEN_INDEX_TTL_MS, dir = telegramGlobalDir()): boolean {
+export function registerStartToken(token: string, cwd: string, space: string, ttlMs = TOKEN_INDEX_TTL_MS, dir = defaultRegistryDir()): boolean {
   return indexToken("startTokens", token, cwd, space, ttlMs, dir, false);
 }
-export function removeStartToken(token: string, dir = telegramGlobalDir()): boolean {
+export function removeStartToken(token: string, dir = defaultRegistryDir()): boolean {
   return indexToken("startTokens", token, "", "", 0, dir, true);
 }
-export function lookupStartToken(token: unknown, dir = telegramGlobalDir()): TokenEntry | null {
+export function lookupStartToken(token: unknown, dir = defaultRegistryDir()): TokenEntry | null {
   const hash = tokenIndexHash(String(token ?? ""));
   const entry = readRegistry(dir).startTokens?.[hash];
   if (!entry) return null;
   if (Date.now() > Number(entry.expiresAt ?? 0)) return null;
   return entry;
 }
-export function registerPairToken(token: string, cwd: string, space: string, ttlMs = TOKEN_INDEX_TTL_MS, dir = telegramGlobalDir()): boolean {
+export function registerPairToken(token: string, cwd: string, space: string, ttlMs = TOKEN_INDEX_TTL_MS, dir = defaultRegistryDir()): boolean {
   return indexToken("pairTokens", token, cwd, space, ttlMs, dir, false);
 }
-export function removePairToken(token: string, dir = telegramGlobalDir()): boolean {
+export function removePairToken(token: string, dir = defaultRegistryDir()): boolean {
   return indexToken("pairTokens", token, "", "", 0, dir, true);
 }
-export function lookupPairToken(token: unknown, dir = telegramGlobalDir()): TokenEntry | null {
+export function lookupPairToken(token: unknown, dir = defaultRegistryDir()): TokenEntry | null {
   const hash = tokenIndexHash(String(token ?? ""));
   const entry = readRegistry(dir).pairTokens?.[hash];
   if (!entry) return null;
@@ -280,11 +300,11 @@ export function lookupPairToken(token: unknown, dir = telegramGlobalDir()): Toke
 
 // ─── Zentraler Offset + Migrationsentscheidung ────────────────────────────────
 
-export function readCentralOffset(dir = telegramGlobalDir()): number | null {
+export function readCentralOffset(dir = defaultRegistryDir()): number | null {
   const n = Number(readJson(centralOffsetFile(dir))?.offset);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
-export function writeCentralOffset(offset: number, dir = telegramGlobalDir()): boolean {
+export function writeCentralOffset(offset: number, dir = defaultRegistryDir()): boolean {
   try { writeJsonAtomic(centralOffsetFile(dir), { offset: Math.max(0, Math.floor(offset)), updatedAt: new Date().toISOString() }); return true; }
   catch { return false; }
 }
@@ -292,12 +312,12 @@ export function writeCentralOffset(offset: number, dir = telegramGlobalDir()): b
 export type MigrationDecision = { mode: "legacy-holder" | "explicit"; offset: number; legacyCwd?: string; chosenAt?: string };
 
 /** Explizite, einmalige Migrationsentscheidung lesen (nie automatisch getroffen). */
-export function readMigration(dir = telegramGlobalDir()): MigrationDecision | null {
+export function readMigration(dir = defaultRegistryDir()): MigrationDecision | null {
   const doc = readJson(migrationFile(dir));
   if (!doc || typeof doc.offset !== "number") return null;
   return { mode: doc.mode === "explicit" ? "explicit" : "legacy-holder", offset: doc.offset, ...(doc.legacyCwd ? { legacyCwd: doc.legacyCwd } : {}), chosenAt: doc.chosenAt };
 }
-export function writeMigration(decision: MigrationDecision, dir = telegramGlobalDir()): boolean {
+export function writeMigration(decision: MigrationDecision, dir = defaultRegistryDir()): boolean {
   try { writeJsonAtomic(migrationFile(dir), { ...decision, chosenAt: decision.chosenAt ?? new Date().toISOString() }); return true; }
   catch { return false; }
 }
@@ -325,7 +345,7 @@ export type OffsetDecision =
  * `legacyCwd` kommt vom Starter (Lock-Datei beim Übernehmen bekannt).
  */
 export function decideStartOffset(opts: { legacyCwd?: string | null; dir?: string; workspaces?: WorkspaceEntry[] } = {}): OffsetDecision {
-  const dir = opts.dir ?? telegramGlobalDir();
+  const dir = opts.dir ?? defaultRegistryDir();
   const migration = readMigration(dir);
   if (migration) return { ok: true, offset: migration.offset, source: "migration" };
   if (opts.legacyCwd) {
@@ -340,7 +360,7 @@ export function decideStartOffset(opts: { legacyCwd?: string | null; dir?: strin
  *  Erlaubte Modi: "skip-backlog" (Backlog verwerfen, ab jetzt weiter) und
  *  "replay" (Offset 0 — Telegram begrenzt auf ~24h, Dedup fängt Duplikate). */
 export function applyOffsetMigration(mode: unknown, opts: { dir?: string; legacyCwd?: string | null } = {}): { ok: boolean; error?: string } {
-  const dir = opts.dir ?? telegramGlobalDir();
+  const dir = opts.dir ?? defaultRegistryDir();
   if (mode === "skip-backlog") {
     return writeMigration({ mode: "explicit", offset: -1, legacyCwd: opts.legacyCwd ?? undefined }, dir)
       ? { ok: true } : { ok: false, error: "migration konnte nicht geschrieben werden" };
@@ -354,9 +374,9 @@ export function applyOffsetMigration(mode: unknown, opts: { dir?: string; legacy
 
 // ─── Router-Zustand (Health/Diagnose) ─────────────────────────────────────────
 
-export function writeRouterState(state: Record<string, unknown>, dir = telegramGlobalDir()): void {
+export function writeRouterState(state: Record<string, unknown>, dir = defaultRegistryDir()): void {
   try { writeJsonAtomic(routerStateFile(dir), { ...state, at: new Date().toISOString() }); } catch { /* best effort */ }
 }
-export function readRouterState(dir = telegramGlobalDir()): Record<string, any> | null {
+export function readRouterState(dir = defaultRegistryDir()): Record<string, any> | null {
   return readJson(routerStateFile(dir));
 }
