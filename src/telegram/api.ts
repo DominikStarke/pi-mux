@@ -1,6 +1,6 @@
 /**
- * pi-mux telegram — Bot-API-Helfer (eine Implementierung, geteilt von Tools,
- * Poller-side Auto-Pairing und Tests). Never throws, Token-Redaction.
+ * pi-mux telegram — bot API helper (one implementation, shared by the tools,
+ * the poller-side auto pairing and the tests). Never throws, token redaction.
  */
 import { redactSecret } from "./shared.ts";
 
@@ -23,7 +23,7 @@ export async function tgApi(token: string, method: string, payload?: any): Promi
   }
 }
 
-/** Bot-Username via getMe (null bei Fehler — Aufrufer fällt auf manuellen Link zurück). */
+/** Bot username via getMe (null on error — the caller falls back to a manual link). */
 export async function getBotUsername(token: string): Promise<string | null> {
   const me = await tgApi(token, "getMe");
   return me?.ok ? String(me?.result?.username ?? "") || null : null;

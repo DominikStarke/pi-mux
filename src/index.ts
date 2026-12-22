@@ -57,11 +57,11 @@ export default function (pi: ExtensionAPI) {
   // set at session_start; /mux-continue needs the same name.
   let resolvedAgentName = "";
 
-  // Kontextauslastung (Spec Phase 1): readContextUsage(ctx) über statusUpsert
-  // veröffentlichen (additives `usage`-Feld). Session-Guard: nur wenn diese
-  // Session registriert ist; readContextUsage ⇒ null (unbekannt/wertlos)
-  // ⇒ KEIN Patch — nie einen kaputten Wert schreiben. Kein Timer: nur an
-  // Lifecycle-Events publishen (statusUpsert/statusRead werfen nie).
+  // Context usage (spec phase 1): publish readContextUsage(ctx) through
+  // statusUpsert (additive `usage` field). Session guard: only when this session
+  // is registered; readContextUsage ⇒ null (unknown/worthless) ⇒ NO patch — never
+  // write a broken value. No timer: publish on lifecycle events only
+  // (statusUpsert/statusRead never throw).
   function publishContextUsage(ctx: any): void {
     if (!session) return;
     const usage = readContextUsage(ctx);
@@ -81,10 +81,10 @@ export default function (pi: ExtensionAPI) {
   // Register tools once (not in session_start — that also fires on
   // /new, /reload, /resume; a duplicate registration would then be wrong).
   registerTalk(pi, () => session, Type);
-  // define_agent (docs/spec-define-agent.md): schreibt deterministisch
-  // <cwd>/agents/<name>.yaml und liefert den Startbefehl für den USER zurück
-  // — gestartet wird NIE von hier. Die Freigabe läuft über die tools:-Liste der
-  // Defs (nur agents/orchestrator.yaml), die Registrierung selbst ist common.
+  // define_agent (docs/spec-define-agent.md): writes <cwd>/agents/<name>.yaml
+  // deterministically and returns the start command for the USER — nothing is
+  // ever started from here. Activation happens through the tools: list of the
+  // defs (only agents/orchestrator.yaml); the registration itself is common.
   registerDefineAgent(pi, () => session, Type);
   // Load secrets from ~/.pi/agent/mux.env (real env always wins)
   // BEFORE registering tools — web_search decides at registration time
@@ -115,23 +115,23 @@ export default function (pi: ExtensionAPI) {
     return box;
   });
 
-  // Auto-Pairing als aufklappbare Chat-Nachricht (kein Widget — pi-1.10 schneidet
-  // Widget-Arrays bei 10 Zeilen ab; Renderer werden NICHT gesliced): collapsed kurz,
-  // expanded voller QR ohne Limit. Modell-Content bleibt token-/QR-frei (details
-  // gehen nicht in den LLM-Kontext).
+  // Auto pairing as an expandable chat message (no widget — pi 1.10 cuts widget
+  // arrays at 10 lines; renderers are NOT sliced): collapsed short, expanded full
+  // QR without a limit. The model content stays token-/QR-free (details never
+  // reach the LLM context).
   pi.registerMessageRenderer(PAIRING_CHAT_TYPE, (message: any, opts: any, theme: any) => {
-    // Tastaturhinweis über die globale app.tools.expand-Bindung auflösen
-    // (respektiert User-Keybindings; Fallback Ctrl+O).
+    // Resolve the key hint through the global app.tools.expand binding
+    // (respects the user's keybinding; fallback Ctrl+O).
     const expandHint = opts?.keyHint?.("app.tools.expand", "to show QR/link") ?? "Ctrl+O to show QR/link";
     const { headline, lines } = pairingChatRenderData(message, opts?.expanded, expandHint);
     const box = new Box(opts?.outputPad ?? 0, 1, (t: any) => theme.bg("customMessageBg", t));
     box.addChild(new Text(theme.fg("accent", headline), 0, 0));
-    for (const line of lines) box.addChild(new Text(line, 0, 0)); // collapsed UND expanded
+    for (const line of lines) box.addChild(new Text(line, 0, 0)); // collapsed AND expanded
     return box;
   });
 
-  // Workspace-Gruppe: Start-Group-Link/QR als aufklappbare Chat-Nachricht
-  // (gleisches Muster wie das private Pairing — Modell-Content ist tokenfrei).
+  // Workspace group: start-group link/QR as an expandable chat message
+  // (same pattern as the private pairing — the model content is token-free).
   pi.registerMessageRenderer(GROUP_CHAT_TYPE, (message: any, opts: any, theme: any) => {
     const expandHint = opts?.keyHint?.("app.tools.expand", "to show QR/link") ?? "Ctrl+O to show QR/link";
     const { headline, lines } = groupChatRenderData(message, opts?.expanded, expandHint);
@@ -223,7 +223,7 @@ export default function (pi: ExtensionAPI) {
       sessionFile: resuming ? resumeTarget : ctx.sessionManager.getSessionFile() ?? null,
     });
     session = { uuid: rec.uuid, name: name || `agent-${rec.uuid.slice(0, 8)}`, pid: rec.pid, cwd, startedAt: rec.startedAt, space: computeSpaceId(cwd), parent: agentDef?.parent };
-    // Status-Präsenz (Spec Phase B): Eintrag idle anlegen.
+    // Status presence (spec phase B): create an idle entry.
     statusUpsert(cwd, session.name, {
       uuid: session.uuid, pid: session.pid, space: session.space,
       parent: session.parent, startedAt: session.startedAt,
@@ -248,9 +248,9 @@ export default function (pi: ExtensionAPI) {
     if (agentDef?.mcp?.length) {
       try {
         let cfgText = "";
-        try { cfgText = fs.readFileSync(path.join(cwd, ".mux", "mcp.yaml"), "utf8"); } catch { /* fehlt ⇒ übersprungen */ }
+        try { cfgText = fs.readFileSync(path.join(cwd, ".mux", "mcp.yaml"), "utf8"); } catch { /* missing ⇒ skipped */ }
         for (const { name, config } of Object.entries(resolveMcpConfigs(cfgText, agentDef.mcp))) {
-          try { pi.registerMcpServer(name, config); } catch { /* nie werfen */ }
+          try { pi.registerMcpServer(name, config); } catch { /* never throw */ }
         }
       } catch { /* discovery-matters: a broken registration must not break the start */ }
     }
@@ -262,21 +262,20 @@ export default function (pi: ExtensionAPI) {
       return; // No server means no receiving, but the session file exists.
     }
 
-    // 3b. Telegram-Poller (NUR Opt-in `TELEGRAM_POLL=1`) — bewusst NACH dem
-    //     ensureServer-Erfolg: der Poller liefert über die Server-Ingress-Route
-    //     ein, ohne laufenden Server wäre die Zustellung wirkungslos. Bei Opt-out
-    //     passiert nichts (komplett still). Fehler/Exceptions werden als Warning
-    //     gemeldet (Token redigiert) und kippen den Start NICHT. Der Poller lebt
-    //     wie der Server workspace-weit detached weiter und wird bei
-    //     session_shutdown NICHT gestoppt. Zusätzlich: Workspace-Auto-Pairing
-    //     als aufklappbare CHAT-NACHRICHT (src/telegram/chat.ts, triggerTurn:false) —
-    //     nur NACH Poller-Start und nur für das elternlose ROUTE_TO-Ziel; wirft nie.
-    //     Das alte truncated Widget wird bei JEDEM Start gecleart (kein neues Widget,
-    //     kein Listener); Dedup pro pi-Session über sessionManager-Einträge (Token):
-    //     /reload zeigt keine Duplikate, /new darf einen gültigen Token erneut zeigen.
+    // 3b. Telegram poller (ONLY the opt-in `TELEGRAM_POLL=1`) — deliberately AFTER
+    //     the ensureServer success: the poller delivers through the server ingress
+    //     route, without a running server delivery would have no effect. On opt-out
+    //     nothing happens (completely silent). Errors/exceptions are reported as
+    //     warnings (token redacted) and do NOT fail the start. The poller lives on
+    //     workspace-wide detached like the server and is NOT stopped at
+    //     session_shutdown. Additionally: workspace auto pairing as an expandable
+    //     CHAT MESSAGE (src/telegram/chat.ts, triggerTurn:false) — only AFTER the
+    //     poller start and only for the parent-less ROUTE_TO target; never throws.
+    //     The old truncated widget is cleared on EVERY start (no new widget, no
+    //     listener).
     clearTelegramWidget(telegramWidgetDispose, (lines) => {
       try { ctx.ui.setWidget("mux-telegram-pairing", lines, { placement: "aboveEditor" }); }
-      catch { /* nicht-interaktiver Modus: Widget ist optional */ }
+      catch { /* non-interactive mode: the widget is optional */ }
     });
     telegramWidgetDispose = null;
     const tgSteps = await runTelegramSessionSteps(cwd, {
@@ -284,15 +283,15 @@ export default function (pi: ExtensionAPI) {
       hasParent: !!agentDef?.parent,
       notify: (m, t) => ctx.ui.notify(`mux: ${m}`, t ?? "warning"),
     });
-    telegramWidgetDispose = null; // Schritte registrieren keinen Listener mehr.
+    telegramWidgetDispose = null; // the steps no longer register a listener.
     const gState = tgSteps.group?.ran ? tgSteps.group.state : undefined;
     const gMsg = gState ? buildGroupChatMessage(gState) : null;
     if (gMsg) pi.sendMessage(gMsg, { triggerTurn: false });
     const apState = tgSteps.autoPair?.ran ? tgSteps.autoPair.state : undefined;
     const apMsg = apState ? buildPairingChatMessage(apState) : null;
-    // Beide Onboarding-Nachrichten werden bei JEDEM session_start (reload UND
-    // new) erneut gesendet — bewusst ohne Dedup: die Gruppe ist der Default-Pfad,
-    // das private Pairing läuft nur im Legacy-Modus (TELEGRAM_GROUP_MODE=0).
+    // Both onboarding messages are re-sent on EVERY session_start (reload AND
+    // new) — deliberately without dedup: the group is the default path, the
+    // private pairing only runs in legacy mode (TELEGRAM_GROUP_MODE=0).
     if (apMsg) pi.sendMessage(apMsg, { triggerTurn: false });
 
     // 4. Start receiving (tools are already registered).
@@ -330,9 +329,9 @@ export default function (pi: ExtensionAPI) {
     if (session) statusUpsert(session.cwd, session.name, { state: "idle", since: new Date().toISOString() });
     publishContextUsage(ctx);
   });
-  // Kontextauslastung (Spec Phase 1): zusätzliche Publish-Punkte ohne
-  // Busy-Effekt — turn_end (nach jedem Turn), Kompaktierung (tokens/percent
-  // bis zur nächsten Antwort null — first-class) und Modellwechsel (neues Fenster).
+  // Context usage (spec phase 1): additional publish points without a busy
+  // effect — turn_end (after every turn), compaction (tokens/percent null until
+  // the next answer — first-class) and model switching (new window).
   pi.on("turn_end", async (_event, ctx) => { publishContextUsage(ctx); });
   pi.on("session_compact", async (_event, ctx) => { publishContextUsage(ctx); });
   pi.on("model_select", async (_event, ctx) => { publishContextUsage(ctx); });

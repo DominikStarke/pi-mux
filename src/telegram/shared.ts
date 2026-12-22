@@ -1,26 +1,27 @@
 /**
- * pi-mux telegram — gemeinsame Pure-Helpers (kein pi, kein typebox, testbar
- * standalone). Genutzt vom Poller-Prozess (src/telegram/poller.ts) UND vom
- * Tool-Prozess (src/tools/telegram.ts) — EINE Implementierung, damit
- * Allowlist/Replies/Pairing zwischen beiden Prozessen wirklich geteilt werden.
+ * pi-mux telegram — shared pure helpers (no pi, no typebox, testable
+ * standalone). Used by the poller process (src/telegram/poller.ts) AND the tool
+ * process (src/tools/telegram.ts) — ONE implementation, so allowlist/replies/
+ * pairing are genuinely shared between both processes.
  *
- * Alles atomic (tmp + rename), wirft nie (Fehler => leer/false), wie rooms.ts.
+ * Everything is atomic (tmp + rename) and never throws (error => empty/false),
+ * like rooms.ts.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-// ─── Secret-Redaction (Muster aus tools/telegram.ts, hier geteilt) ──────────
+// ─── Secret redaction (pattern from tools/telegram.ts, shared here) ────────
 
-/** Ersetzt ein Secret in einer Meldung durch [redacted] (split/join). */
+/** Replace a secret inside a message with [redacted] (split/join). */
 export function redactSecret(secret: string | undefined | null, msg: string): string {
   if (!secret) return msg;
   return msg.split(String(secret)).join("[redacted]");
 }
 
-/** Deterministischer Kurz-Hash eines Tokens (für globale Lock-Dateien —
- *  der Token selbst landet NIE im Dateinamen/Inhalt). */
+/** Deterministic short hash of a token (for global lock files — the token
+ *  itself NEVER ends up in a file name or content). */
 export function tokenHash(token: string): string {
   return createHash("sha256").update(String(token)).digest("hex").slice(0, 16);
 }
@@ -38,15 +39,15 @@ function atomicWrite(file: string, data: unknown): void {
   fs.renameSync(tmp, file);
 }
 
-// ─── Allowlist (nur EXPLIZIT konfigurierte Chats — nie „zuletzt aktiv") ──────
-// Quellen: Env TELEGRAM_ALLOWED_CHATS (kommagetrennt), Env TELEGRAM_CHAT_ID
-// (Default-Ziel) + bestätigte Pairing-Chats in <cwd>/.mux/telegram-allowlist.json.
+// ─── Allowlist (only EXPLICITLY configured chats — never "most recent") ──────
+// Sources: env TELEGRAM_ALLOWED_CHATS (comma separated), env TELEGRAM_CHAT_ID
+// (default target) + confirmed pairing chats in <cwd>/.mux/telegram-allowlist.json.
 
 export function allowlistFile(cwd: string): string {
   return path.join(cwd, ".mux", "telegram-allowlist.json");
 }
 
-/** Alle erlaubten Chat-IDs (Env + Datei), dedupliziert. Live-Env-Read. */
+/** All allowed chat ids (env + file), de-duplicated. Live env read. */
 export function allowedChats(cwd: string): string[] {
   const set = new Set<string>();
   for (const src of [process.env.TELEGRAM_ALLOWED_CHATS, process.env.TELEGRAM_CHAT_ID]) {
@@ -65,7 +66,7 @@ export function allowedChats(cwd: string): string[] {
   return [...set];
 }
 
-/** Chat-ID-Form: Zahl (auch negativ, Gruppen/Channels) oder String ohne Whitespace. */
+/** Chat id shape: a number (negative for groups/channels) or a string without whitespace. */
 function validChatId(chatId: unknown): string | null {
   const t = String(chatId ?? "").trim();
   if (!t || /\s/.test(t)) return null;
@@ -77,7 +78,7 @@ export function isChatAllowed(cwd: string, chatId: unknown): boolean {
   return !!t && allowedChats(cwd).includes(t);
 }
 
-/** Chat (nach Pairing-Bestätigung) dauerhaft erlauben. Atomic merge. */
+/** Allow a chat permanently (after pairing confirmation). Atomic merge. */
 export function addChatToAllowlist(cwd: string, chatId: unknown): { ok: boolean; error?: string } {
   const t = validChatId(chatId);
   if (!t) return { ok: false, error: "invalid chat_id" };
@@ -92,9 +93,10 @@ export function addChatToAllowlist(cwd: string, chatId: unknown): { ok: boolean;
 
 // ─── Reply-Mapping (EINE Datei, geteilt von Tool + Poller) ───────────────────
 // <cwd>/.mux/telegram-replies.json = { entries: { "<chat_id>:<message_id>": {chat_id, ts} } }
-// WICHTIG: Telegram message_id ist nur PRO CHAT eindeutig — der Schlüssel ist
-// daher chat_id+message_id; resolve prüft den Chat explizit (kein Raten über
-// global eindeutige IDs). Poller schreibt eingehende, Tool ausgehende messages.
+// IMPORTANT: a Telegram message_id is only unique PER CHAT — the key is
+// therefore chat_id+message_id; resolve checks the chat explicitly (no guessing
+// about globally unique ids). The poller records incoming, the tool outgoing
+// messages.
 
 export const REPLIES_TTL_MS = 24 * 60 * 60 * 1000;
 export const REPLIES_MAX = 200;
@@ -118,7 +120,7 @@ export function recordReply(cwd: string, chatId: unknown, messageId: unknown): v
   const entries: Record<string, { chat_id: string; ts: number }> =
     doc.entries && typeof doc.entries === "object" ? doc.entries : {};
   entries[key] = { chat_id: validChatId(chatId)!, ts: Date.now() };
-  // TTL prune + Cap (älteste raus).
+  // TTL prune + cap (oldest first).
   const cutoff = Date.now() - REPLIES_TTL_MS;
   let keys = Object.keys(entries).filter((k) => (entries[k]?.ts ?? 0) >= cutoff);
   keys.sort((a, b) => (entries[a].ts - entries[b].ts));
@@ -129,7 +131,7 @@ export function recordReply(cwd: string, chatId: unknown, messageId: unknown): v
   atomicWrite(file, { entries });
 }
 
-/** Löst NUR für den angegebenen Chat auf (chat-scope, keine globale Eindeutigkeit). */
+/** Resolve ONLY for the given chat (chat-scoped, no global uniqueness). */
 export function resolveReply(cwd: string, chatId: unknown, messageId: unknown): string | null {
   const key = replyKey(String(chatId ?? ""), messageId);
   if (!key) return null;
@@ -139,10 +141,10 @@ export function resolveReply(cwd: string, chatId: unknown, messageId: unknown): 
   return validChatId(e.chat_id);
 }
 
-// ─── Pairing (zufälliges kurzlebiges Token; Confirm bleibt Pflicht) ─────────
+// ─── Pairing (random short-lived token; confirmation stays mandatory) ────────
 // <cwd>/.mux/telegram-pairing.json = { token, expiresAt, consumed }
-// Der Poller macht NUR bei gültigem (nicht abgelaufenen, nicht consumierten)
-// Token die Ausnahme vor der Allowlist-Verwerfung und consumed das Entry.
+// The poller only makes the exception before the allowlist rejection for a
+// valid (not expired, not consumed) token and consumes the entry.
 
 export const PAIRING_TTL_MS = 10 * 60 * 1000;
 
@@ -157,9 +159,9 @@ export function createPairing(cwd: string, ttlMs: number = PAIRING_TTL_MS): { to
   return { token, expiresAt };
 }
 
-/** True NUR wenn: Entry vorhanden, Token matcht (konstant Zeit), nicht
- *  abgelaufen, nicht consumiert. REINE Prüfung (kein Write) — der Poller
- *  consumiert erst NACH erfolgreichem Ingress (Retry-sicher). */
+/** True ONLY when: an entry exists, the token matches (constant time), it is
+ *  neither expired nor consumed. PURE check (no write) — the poller consumes
+ *  only AFTER a successful ingress (retry-safe). */
 export function peekPairing(cwd: string, token: unknown): boolean {
   const t = String(token ?? "").trim();
   if (!t) return false;
@@ -170,8 +172,8 @@ export function peekPairing(cwd: string, token: unknown): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Markiert das Entry consumiert (atomic) — nur nach erfolgreicher Zustellung
- *  aufrufen. True wenn consumiert wurde. */
+/** Mark the entry as consumed (atomic) — call only after a successful delivery.
+ *  True when it was consumed. */
 export function consumePairing(cwd: string, token: unknown): boolean {
   const t = String(token ?? "").trim();
   if (!t) return false;
@@ -185,8 +187,8 @@ export function consumePairing(cwd: string, token: unknown): boolean {
   return true;
 }
 
-/** Nach erfolgreichem Proposal-Delivery: Entry mit chatId als pending markieren
- *  (Voraussetzung: Entry wurde consumiert). Confirm prüft genau diesen Stand. */
+/** After a successful proposal delivery: mark the entry pending with chatId
+ *  (precondition: the entry was consumed). Confirm checks exactly this state. */
 export function markPairingProposed(cwd: string, chatId: unknown): boolean {
   const chat = validChatId(chatId);
   if (!chat) return false;
@@ -197,9 +199,9 @@ export function markPairingProposed(cwd: string, chatId: unknown): boolean {
   return true;
 }
 
-/** Confirm: Entry MUSS pending sein und chatId matchen; bestätigt genau EINMAL
- *  (confirmed-Flag), dann erst addChatToAllowlist. Beliebige/fremde/wiederholte
- *  Confirms werden abgelehnt. */
+/** Confirm: the entry MUST be pending and the chatId must match; confirms
+ *  exactly ONCE (confirmed flag), then addChatToAllowlist. Arbitrary/foreign/
+ *  repeated confirms are rejected. */
 export function confirmPairing(cwd: string, chatId: unknown, space?: string): { ok: boolean; error?: string } {
   const chat = validChatId(chatId);
   if (!chat) return { ok: false, error: "invalid chat_id" };
@@ -221,8 +223,8 @@ export function confirmPairing(cwd: string, chatId: unknown, space?: string): { 
 
 // ─── Workspace-Pairing-Status (.mux/telegram-workspace.json) ────────────────
 // Additiv: schreibt NUR diesen Status; die Allowlist (inkl. manuell gepaarter
-// Chats) bleibt unangetastet. TELEGRAM_CHAT_ID allein gilt NICHT als
-// Workspace-Pairing — nur eine erfolgreiche Bestätigung schreibt diesen Stand.
+// Chats) stays untouched. TELEGRAM_CHAT_ID alone does NOT count as a workspace
+// pairing — only a successful confirmation writes this state.
 
 export type WorkspacePairing = { space: string; chatId: string; confirmedAt: string };
 
@@ -230,13 +232,13 @@ export function workspacePairingFile(cwd: string): string {
   return path.join(cwd, ".mux", "telegram-workspace.json");
 }
 
-/** Lies den Workspace-Status — die gespeicherte space wird gegen die aktuelle
- *  computeSpaceId(cwd) validiert: eine fremde/kopierte Workspace-Datei gilt
- *  NICHT als bestätigt (space-Mismatch ⇒ null). */
+/** Read the workspace state — the stored space is validated against the current
+ *  computeSpaceId(cwd): a foreign/copied workspace file does NOT count as
+ *  confirmed (space mismatch ⇒ null). */
 export function readWorkspacePairing(cwd: string, space: string): WorkspacePairing | null {
   const doc = readJson(workspacePairingFile(cwd));
   if (!doc || typeof doc.chatId !== "string" || typeof doc.space !== "string") return null;
-  if (doc.space !== space) return null; // fremde/kopierte Datei → nicht bestätigen
+  if (doc.space !== space) return null; // foreign/copied file → not confirmed
   return { space: doc.space, chatId: doc.chatId, confirmedAt: String(doc.confirmedAt ?? "") };
 }
 
@@ -244,14 +246,14 @@ function writeWorkspacePairing(cwd: string, space: string, chatId: string): void
   atomicWrite(workspacePairingFile(cwd), { space, chatId, confirmedAt: new Date().toISOString() });
 }
 
-/** Pairing-File-Rohstand (für Auto-Pairing: Reuse/Pending/Expiry). */
+/** Raw pairing file state (for auto pairing: reuse/pending/expiry). */
 export function readPairingState(cwd: string): { token?: string; expiresAt?: number; consumed?: boolean; pending?: boolean; chatId?: string; confirmed?: boolean } | null {
   return readJson(pairingFile(cwd));
 }
 
 // ─── Change-Registry (Tool/Poller → UI-Widget) ───────────────────────────────
-// confirmPairing emittiert; die Session-Integration registriert einen Updater,
-// der das pi-Widget neu rendert/cleared. Keine pi-Abhängigkeit in shared.ts.
+// confirmPairing emits; the session integration registers an updater that
+// re-renders/clears the pi widget. No pi dependency inside shared.ts.
 
 type PairingListener = () => void;
 const pairingListeners = new Set<PairingListener>();
@@ -262,13 +264,13 @@ export function onPairingChanged(cb: PairingListener): () => void {
 }
 
 export function emitPairingChanged(): void {
-  for (const cb of [...pairingListeners]) { try { cb(); } catch { /* Listener-Fehler dürfen nie kippen */ } }
+  for (const cb of [...pairingListeners]) { try { cb(); } catch { /* listener errors must never break the loop */ } }
 }
 
-// ─── Inbound-Text für das Modell (Kontext Pflicht) ───────────────────────────
+// ─── Inbound text for the model (context is mandatory) ──────────────────────
 
-/** Buildet den Anzeigetext einer eingehenden Telegram-Nachricht: immer
- *  Telegram/herkunft + chat_id + message_id + sender + Channel-Flag. */
+/** Builds the display text of an incoming Telegram message: always
+ *  Telegram/origin + chat_id + message_id + sender + channel flag. */
 export function inboundFrameText(m: {
   chatId: string;
   messageId: unknown;
@@ -276,14 +278,14 @@ export function inboundFrameText(m: {
   isChannelPost?: boolean;
   text: string;
 }): string {
-  const sender = m.sender?.name ? `${m.sender.name}` : (m.sender?.id != null ? `id ${m.sender.id}` : "unbekannt");
+  const sender = m.sender?.name ? `${m.sender.name}` : (m.sender?.id != null ? `id ${m.sender.id}` : "unknown");
   const head =
-    `[Telegram] chat ${m.chatId} · message ${String(m.messageId ?? "?")} · von ${sender}` +
-    (m.isChannelPost ? " · Channel-Post" : "");
+    `[Telegram] chat ${m.chatId} · message ${String(m.messageId ?? "?")} · from ${sender}` +
+    (m.isChannelPost ? " · channel post" : "");
   return `${head}\n\n${m.text}`;
 }
 
-/** Home-Dir-Basis für die globale Token-Lock (ein Poller pro Token). */
+/** Home directory base for the global token lock (one poller per token). */
 export function defaultLockDir(): string {
   return path.join(os.homedir(), ".mux", "telegram");
 }

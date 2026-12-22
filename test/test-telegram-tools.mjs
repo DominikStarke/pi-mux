@@ -125,8 +125,8 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const qrCalls = [];
   setQrRun(async (cmd, args, opts) => { qrCalls.push({ cmd, args, input: opts?.input }); return { ok: true, output: "█▀█ qr" }; });
   r = await pi.tools.telegram_pairing_start.execute("t13", {});
-  check("QR: Content trägt QR-Block + Link + Ablaufzeit",
-    /QR \(derselbe Link/.test(r.content[0].text) && r.content[0].text.includes("█▀█ qr") && /gültig bis/.test(r.content[0].text) && r.details?.qr_available === true);
+  check("QR: content carries the QR block + link + expiry",
+    /QR \(same link/.test(r.content[0].text) && r.content[0].text.includes("█▀█ qr") && /valid until/.test(r.content[0].text) && r.details?.qr_available === true);
   const qc = qrCalls[qrCalls.length - 1];
   check("QR: qrencode ohne Shell; Token NUR via stdin (nicht in argv); quiet zone -m 4",
     qc?.cmd === "qrencode" && qc.args.includes("-t") && qc.args.includes("utf8")
@@ -134,17 +134,17 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
     && !qc.args.some((a) => /start=|[0-9a-f]{16}/.test(a)) && /\?start=[0-9a-f]{16}/.test(qc?.input ?? ""));
   setQrRun(async () => ({ ok: false, error: "ENOENT" }));
   r = await pi.tools.telegram_pairing_start.execute("t14", {});
-  check("QR fallback: Binary fehlt → Textlink + klare Notice, kein QR",
-    /QR nicht verfügbar \(ENOENT\)/.test(r.content[0].text) && /https:\/\/t\.me\/mybot\?start=/.test(r.content[0].text) && !/█/.test(r.content[0].text) && r.details?.qr_available === false);
+  check("QR fallback: binary missing → text link + clear notice, no QR",
+    /QR unavailable \(ENOENT\)/.test(r.content[0].text) && /https:\/\/t\.me\/mybot\?start=/.test(r.content[0].text) && !/█/.test(r.content[0].text) && r.details?.qr_available === false);
   setQrRun(async () => ({ ok: false, error: "timeout after 5000ms" }));
   r = await pi.tools.telegram_pairing_start.execute("t15", {});
-  check("QR fallback: Timeout → Notice mit Grund", /QR nicht verfügbar \(timeout after 5000ms\)/.test(r.content[0].text) && r.details?.qr_available === false);
+  check("QR fallback: timeout → notice with reason", /QR unavailable \(timeout after 5000ms\)/.test(r.content[0].text) && r.details?.qr_available === false);
   // getMe-Fehler → manueller Link/Token wie bisher, KEIN ungültiger QR.
   setQrRun(async () => ({ ok: true, output: "█▀█" }));
   globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ ok: false, description: "Unauthorized" }) });
   r = await pi.tools.telegram_pairing_start.execute("t16", {});
   check("QR: getMe-Fehler → manueller Link/Token, kein QR-Block",
-    /Pairing token:/.test(r.content[0].text) && /manuell bauen/.test(r.content[0].text) && !/QR \(derselbe/.test(r.content[0].text) && r.details?.qr_available === false);
+    /Pairing token:/.test(r.content[0].text) && /build the link manually/.test(r.content[0].text) && !/QR \(same link/.test(r.content[0].text) && r.details?.qr_available === false);
   globalThis.fetch = async (url) => {
     if (String(url).includes("/getMe")) return { ok: true, json: async () => ({ ok: true, result: { username: "mybot" } }) };
     return { ok: true, json: async () => ({ ok: true }) };

@@ -1,19 +1,20 @@
 /**
- * pi-mux telegram — GLOBALE Workspace-Registry (Spec docs/spec-telegram-groups.md).
+ * pi-mux telegram — GLOBAL workspace registry (spec docs/spec-telegram-groups.md).
  *
- * Ein Shared Router pro Bot-Token braucht einen globalen Ort, um
- *   chat_id → Workspace  (Routing),
- *   startgroup-/pairing-Token-Hash → Workspace  (Onboarding-Disambiguierung),
- *   zentralen Offset + Migrationsentscheidung  (genau ein Consumer)
- * abzulegen. Alles in `globalLockDir()` (Default `~/.mux/telegram`, Override
- * `MUX_TELEGRAM_LOCK_DIR`), damit mehrere Workspaces denselben Ort sehen.
+ * A shared router per bot token needs one global place to store
+ *   chat_id → workspace  (routing),
+ *   startgroup/pairing token hash → workspace  (onboarding disambiguation),
+ *   central offset + migration decision  (exactly one consumer).
+ * Everything lives in `globalLockDir()` (default `~/.mux/telegram`, override
+ * `MUX_TELEGRAM_LOCK_DIR`) so several workspaces see the same place.
  *
- * Regeln:
- *  - NUR Token-Hashes global (sha256), der Roh-Token bleibt im Workspace-File.
- *  - Atomic (tmp+rename), serialisiert über einen Registry-Lock; wirft nie.
- *  - Kollaboration statt Wettrennen: Chat-Claims kommen aus den Workspace-
- *    Dateien (space-validiert), die Start-/Registrierungsreihenfolge ist egal —
- *    ein Konflikt macht den Chat AMBIGU (default-deny für alle), nie last/first.
+ * Rules:
+ *  - ONLY token hashes are global (sha256), the raw token stays in the workspace
+ *    file.
+ *  - Atomic (tmp+rename), serialised through a registry lock; never throws.
+ *  - Collaboration instead of racing: chat claims come from the workspace files
+ *    (space-validated), the registration order does not matter — a conflict makes
+ *    the chat AMBIGUOUS (default-deny for everyone), never last/first.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -22,10 +23,10 @@ import { globalLockDir, tokenHash } from "./shared.ts";
 import { acquireLock, releaseLockIfOwner, type LockData } from "./lock.ts";
 
 export const REGISTRY_VERSION = 1;
-/** TTL für Token-Index-Einträge (Fallback, wenn kein Ablauf im Entry steht). */
+/** TTL for token index entries (fallback when the entry has no expiry). */
 export const TOKEN_INDEX_TTL_MS = 15 * 60 * 1000;
 /** Expliziter Migrationsmodus „Backlog verwerfen": der Router holt die
- *  aktuellen Updates ab, verschiebt den Offset aber OHNE Zustellung. */
+ *  current updates but advances the offset WITHOUT delivering anything. */
 export const OFFSET_SKIP_BACKLOG = -1;
 
 export type WorkspaceEntry = {
@@ -41,7 +42,7 @@ export type ChatClaim = {
   cwd: string;
   kind: "group" | "private";
   source: "group-binding" | "workspace-file" | "manual";
-  /** true ⇒ dieser Chat wird an keinen Workspace ausgeliefert (Kollision oder
+  /** true ⇒ this chat is delivered to no workspace (collision or
    *  durch Gruppen-Confirm deaktivierten Legacy-Chat). */
   disabled?: boolean;
   disabledReason?: string;
@@ -67,16 +68,16 @@ export function telegramGlobalDir(): string {
 }
 
 /**
- * Registry-/Offset-/State-Verzeichnis PRO BOT-TOKEN (Review B7): vorher waren
- * Registry, Offset, Migration und Router-State über alle Tokens geteilt — ein
- * zweiter Bot hätte die Claims/Offsets des ersten überschrieben. Der globale
- * Lock bleibt pro Token (Dateiname = Token-Hash), liegt aber in `base`.
+ * Registry/offset/state directory PER BOT TOKEN: before, registry, offset,
+ * migration and router state were shared across all tokens — a second bot would
+ * have overwritten the first one's claims/offsets. The global lock stays per
+ * token (file name = token hash) but lives in `base`.
  */
 export function routerDirForToken(token?: string | null, base = globalLockDir()): string {
   const t = String(token ?? "").trim();
   return t ? path.join(base, tokenHash(t)) : base;
 }
-/** Default-Registry-Dir: pro Token, ohne Token die Basis (Tests/Legacy). */
+/** Default registry dir: per token, without a token the base (tests/legacy). */
 export function defaultRegistryDir(): string {
   return routerDirForToken(process.env.TELEGRAM_BOT_TOKEN);
 }
@@ -110,7 +111,7 @@ function emptyRegistry(): Registry {
   return { version: REGISTRY_VERSION, workspaces: {}, chats: {}, startTokens: {}, pairTokens: {}, health: {} };
 }
 
-/** Registry lesen — fehlend/kaputt ⇒ leere Registry (nie werfen). */
+/** Read the registry — missing/broken ⇒ empty registry (never throws). */
 export function readRegistry(dir = defaultRegistryDir()): Registry {
   const doc = readJson(registryFile(dir));
   const base = emptyRegistry();
@@ -132,7 +133,7 @@ function pruneExpired(reg: Registry, now: number): void {
 }
 
 /** Read-Modify-Write unter Registry-Lock (serialisiert mehrere Workspaces).
- *  Lock nicht obtained ⇒ best effort ohne Schreibzugriff (ok:false). */
+ *  lock not acquired ⇒ best effort without a write (ok:false). */
 export function mutateRegistry<T>(dir: string, fn: (reg: Registry) => T): { ok: boolean; value?: T; reg: Registry } {
   const lock = acquireLock(registryLockFile(dir), { pid: process.pid, ts: Date.now(), role: "starter" } as LockData, undefined);
   if (!lock.acquired) return { ok: false, reg: readRegistry(dir) };
@@ -149,7 +150,7 @@ export function mutateRegistry<T>(dir: string, fn: (reg: Registry) => T): { ok: 
 
 // ─── Workspace-Registrierung ──────────────────────────────────────────────────
 
-/** Workspace im Registry-Eintrag veröffentlichen (Router liest pro Durchlauf). */
+/** Publish a workspace entry (the router reads it on every pass). */
 export function registerWorkspace(cwd: string, info: { space: string; routeTo?: string; tokenHash: string; pid?: number }, dir = defaultRegistryDir()): boolean {
   try {
     const res = mutateRegistry(dir, (reg) => {
@@ -175,10 +176,9 @@ export function listWorkspaces(dir = defaultRegistryDir()): WorkspaceEntry[] {
 export type ClaimResult = { ok: boolean; reason?: "collision" | "disabled"; claim?: ChatClaim };
 
 /**
- * Chat-Claim für einen Workspace setzen. Quelle ist IMMER die Workspace-Datei
- * (space-validiert) — nie die Reihenfolge der Registrierungen. Trägt ein
- * anderer Workspace denselben Chat ein ⇒ `ambiguous` (default-deny für ALLE),
- * kein last-/first-writer.
+ * Set the chat claim for a workspace. The source is ALWAYS the workspace file
+ * (space-validated) — never the registration order. If another workspace claims
+ * the same chat ⇒ `ambiguous` (default-deny for EVERYONE), no last/first writer.
  */
 export function claimChat(cwd: string, info: { space: string; chatId: string; kind: "group" | "private"; source: ChatClaim["source"]; disabled?: boolean; disabledReason?: string }, dir = defaultRegistryDir()): ClaimResult {
   const chatId = String(info.chatId ?? "").trim();
@@ -193,8 +193,8 @@ export function claimChat(cwd: string, info: { space: string; chatId: string; ki
         return { ok: false, reason: "collision", claim: reg.chats[chatId] };
       }
       if (existing?.ambiguous && existing.space === info.space) return { ok: true, reason: "collision", claim: existing };
-      // Ein bestehender Deaktivierungs-Claim wird NIEMALS still re-enabled: nur
-      // ein expliziter `disabled:false`-Aufrufer darf ihn heben (grp. Confirm).
+      // An existing disabled claim is NEVER silently re-enabled: only an explicit
+      // `disabled:false` caller may lift it (group confirm).
       const keepDisabled = !!existing?.disabled && info.disabled !== false;
       const disabled = keepDisabled ? true : !!info.disabled;
       reg.chats[chatId] = {
@@ -209,8 +209,8 @@ export function claimChat(cwd: string, info: { space: string; chatId: string; ki
 }
 
 /**
- * Claim gezielt setzen/restriieren (Rollback-Baustein für confirmGroupBinding):
- * `null` ⇒ Claim entfernen, Objekt ⇒ wiederherstellen.
+ * Set/restore a claim deliberately (rollback building block for
+ * confirmGroupBinding): `null` ⇒ remove the claim, object ⇒ restore it.
  */
 export function restoreChatClaim(chatId: string, claim: ChatClaim | null, dir = defaultRegistryDir()): boolean {
   const chat = String(chatId ?? "").trim();
@@ -224,8 +224,8 @@ export function restoreChatClaim(chatId: string, claim: ChatClaim | null, dir = 
   } catch { return false; }
 }
 
-/** Legacy-Claim eines Workspaces deaktivieren (nach Gruppen-Confirm): der
- *  globale Chat wird inbound NICHT mehr beliefert. Nur für eigene spaces. */
+/** Disable a workspace's legacy claim (after the group confirm): the global
+ *  chat is no longer delivered inbound. Only for the workspace's own space. */
 /** Ergebnis-Detail: "disabled" (getroffen), "absent" (kein Claim), "failed". */
 export function disableChatResult(space: string, chatId: string, reason = "superseded-by-group", dir = defaultRegistryDir()): "disabled" | "absent" | "failed" {
   const chat = String(chatId ?? "").trim();
@@ -250,7 +250,7 @@ export type ChatResolution =
   | { ok: true; space: string; cwd: string; kind: ChatClaim["kind"]; claim: ChatClaim }
   | { ok: false; reason: "unknown" | "ambiguous" | "disabled" };
 
-/** chat_id → Workspace. Unbekannt, ambivalent oder deaktiviert ⇒ deny. */
+/** chat_id → workspace. Unknown, ambiguous or disabled ⇒ deny. */
 export function resolveChat(chatId: unknown, dir = defaultRegistryDir()): ChatResolution {
   const chat = String(chatId ?? "").trim();
   const claim = readRegistry(dir).chats?.[chat];
@@ -268,14 +268,14 @@ export function noteChatHealth(chatId: unknown, info: { memberOk: boolean; note?
     mutateRegistry(dir, (reg) => {
       reg.health[chat] = { chatId: chat, memberOk: !!info.memberOk, ...(info.note ? { note: String(info.note) } : {}), at: new Date().toISOString() };
     });
-  } catch { /* Health ist best effort */ }
+  } catch { /* health is best effort */ }
 }
 
 export function readChatHealth(chatId: unknown, dir = defaultRegistryDir()): HealthEntry | null {
   return readRegistry(dir).health?.[String(chatId ?? "").trim()] ?? null;
 }
 
-// ─── Token-Index (nur Hashes global) ──────────────────────────────────────────
+// ─── Token index (hashes only, globally) ───────────────────────────────────────
 
 export function tokenIndexHash(token: string): string {
   return createHash("sha256").update(String(token ?? "")).digest("hex");
@@ -299,7 +299,7 @@ export function registerStartToken(token: string, cwd: string, space: string, tt
 export function removeStartToken(token: string, dir = defaultRegistryDir()): boolean {
   return indexToken("startTokens", token, "", "", 0, dir, true);
 }
-/** Snapshot eines Token-Index-Eintrags (für transaktionalen Rollback). */
+/** Snapshot of a token index entry (for the transactional rollback). */
 export function readStartTokenEntry(token: string, dir = defaultRegistryDir()): TokenEntry | null {
   const e = readRegistry(dir).startTokens?.[tokenIndexHash(String(token ?? ""))];
   return e ? { ...e } : null;
@@ -351,7 +351,7 @@ export function writeCentralOffset(offset: number, dir = defaultRegistryDir()): 
 
 export type MigrationDecision = { mode: "legacy-holder" | "explicit"; offset: number; legacyCwd?: string; chosenAt?: string };
 
-/** Explizite, einmalige Migrationsentscheidung lesen (nie automatisch getroffen). */
+/** Read the explicit, one-off migration decision (never taken automatically). */
 export function readMigration(dir = defaultRegistryDir()): MigrationDecision | null {
   const doc = readJson(migrationFile(dir));
   if (!doc || typeof doc.offset !== "number") return null;
@@ -362,8 +362,8 @@ export function writeMigration(decision: MigrationDecision, dir = defaultRegistr
   catch { return false; }
 }
 
-/** Legacy-Poller-Offset-File eines Workspaces (Rollback-Datei, wird gelesen
- *  aber nie gelöscht/überschrieben). */
+/** A workspace's legacy poller offset file (rollback file — read, but never
+ *  deleted/overwritten). */
 export function legacyOffsetFile(cwd: string): string {
   return path.join(path.resolve(String(cwd ?? "")), ".mux", "telegram-offset.json");
 }
@@ -377,18 +377,18 @@ export type OffsetDecision =
   | { ok: false; reason: "migration-required"; candidates: { cwd: string; offset: number | null }[] };
 
 /**
- * Start-Offset für den Router — bewusst NICHT `max()` über alle Workspaces.
+ * Start offset for the router — deliberately NOT `max()` over all workspaces.
  *  1. explizite Migrationsentscheidung vorhanden → dieser Offset;
- *  2. sonst aktiven/kennbaren Legacy-Lock-Holder offsets exakt übernehmen (M1);
+ *  2. otherwise take over the active/known legacy lock holder offset exactly (M1);
  *  3. sonst FAIL-CLOSED: Diagnosis + explizite Entscheidung verlangen
  *     (`TELEGRAM_OFFSET_MIGRATION=skip-backlog|replay` bzw. Reset-Tool).
- * `legacyCwd` kommt vom Starter (Lock-Datei beim Übernehmen bekannt).
+ * `legacyCwd` comes from the starter (known from the lock file at handover).
  */
 export function decideStartOffset(opts: { legacyCwd?: string | null; dir?: string; workspaces?: WorkspaceEntry[] } = {}): OffsetDecision {
   const dir = opts.dir ?? defaultRegistryDir();
   // Ein vorhandener zentraler Offset hat VORRANG: die Migrationsentscheidung gilt
-  // nur initial (Review C9) — sonst würde z.B. skip-backlog bei jedem Restart
-  // erneut den Backlog verwerfen.
+  // initial only — otherwise e.g. skip-backlog would drop the backlog again on
+  // every restart.
   const central = readCentralOffset(dir);
   if (central !== null) return { ok: true, offset: central, source: "central" };
   const migration = readMigration(dir);
@@ -402,17 +402,17 @@ export function decideStartOffset(opts: { legacyCwd?: string | null; dir?: strin
 }
 
 /** Explizite Migrationsentscheidung schreiben (Reset-Tool / Env-Ausdruck).
- *  Erlaubte Modi: "skip-backlog" (Backlog verwerfen, ab jetzt weiter) und
- *  "replay" (Offset 0 — Telegram begrenzt auf ~24h, Dedup fängt Duplikate). */
+ *  Allowed modes: "skip-backlog" (drop the backlog, continue from now on) and
+ *  "replay" (offset 0 — Telegram caps at ~24h, dedup catches duplicates). */
 export function applyOffsetMigration(mode: unknown, opts: { dir?: string; legacyCwd?: string | null } = {}): { ok: boolean; error?: string } {
   const dir = opts.dir ?? defaultRegistryDir();
   if (mode === "skip-backlog") {
     return writeMigration({ mode: "explicit", offset: -1, legacyCwd: opts.legacyCwd ?? undefined }, dir)
-      ? { ok: true } : { ok: false, error: "migration konnte nicht geschrieben werden" };
+      ? { ok: true } : { ok: false, error: "migration could not be written" };
   }
   if (mode === "replay") {
     return writeMigration({ mode: "explicit", offset: 0, legacyCwd: opts.legacyCwd ?? undefined }, dir)
-      ? { ok: true } : { ok: false, error: "migration konnte nicht geschrieben werden" };
+      ? { ok: true } : { ok: false, error: "migration could not be written" };
   }
   return { ok: false, error: `unbekannter Migrationsmodus '${String(mode ?? "")}' (erlaubt: skip-backlog|replay)` };
 }

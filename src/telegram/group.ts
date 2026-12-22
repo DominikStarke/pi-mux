@@ -1,27 +1,27 @@
 /**
- * pi-mux telegram — Workspace-Gruppen: Onboarding-Token, Bestätigung und
- * Bindung (Spec docs/spec-telegram-groups.md).
+ * pi-mux telegram — workspace groups: onboarding token, confirmation and
+ * binding (spec docs/spec-telegram-groups.md).
  *
- * Flow (vom User genehmigt):
- *   1. Workspace erzeugt einen kurzlebigen Start-Group-Token
- *      (`<cwd>/.mux/telegram-startgroup.json`, reuse/pending/lock wie das
- *      private Auto-Pairing) und zeigt Link + QR als Chat-Nachricht:
+ * Approved user flow:
+ *   1. The workspace creates a short-lived start-group token
+ *      (`<cwd>/.mux/telegram-startgroup.json`, reuse/pending/lock like the
+ *      private auto pairing) and shows link + QR as a chat message:
  *      https://t.me/<bot>?startgroup=<token>&admin=invite_users+delete_messages
- *   2. Der User wählt die (bereits existierende) private Gruppe; Telegram
- *      liefert daraufhin `/start@<bot> <token>` IM GRUPPENCHAT — niemals
- *      `/startgroup@<bot>` als Befehl.
- *   3. Der Router erkennt `/start <token>` über den globalen Token-Hash-Index
- *      (startTokens) und schlägt dem Owner-Workspace die Gruppe vor.
- *   4. `telegram_group_confirm(chat_id)` prüft pending + chatId + Space +
- *      Bot-Mitgliedschaft und schreibt die Gruppen-Bindung
+ *   2. The user picks the (already existing) private group; Telegram then
+ *      delivers `/start@<bot> <token>` IN THE GROUP CHAT — never
+ *      `/startgroup@<bot>` as a command.
+ *   3. The router recognises `/start <token>` through the global token hash
+ *      index (startTokens) and proposes the group to the owning workspace.
+ *   4. `telegram_group_confirm(chat_id)` checks pending + chatId + space +
+ *      bot membership and writes the group binding
  *      (`<cwd>/.mux/telegram-group.json`).
- *   5. Ab dann gilt: nur dieser Chat wird beliefert; die bisherige Legacy-
- *      Bindung dieses Workspaces (globaler privater Chat) wird AUSDRÜCKLICH
- *      deaktiviert (Registry-Claim disabled + `legacyDisabled` in der
- *      Bindung), damit kein Weiterlaufen in den globalen Chat passiert.
+ *   5. From then on only that chat is served; the previous legacy binding of
+ *      this workspace (the global private chat) is EXPLICITLY disabled (registry
+ *      claim disabled + `legacyDisabled` in the binding) so nothing silently
+ *      continues into the global chat.
  *
- * `my_chat_member`-Updates sind bewusst NUR ein Health-Signal (Bot hinzugefügt
- * / entfernt) und niemals eine Bestätigungsquelle.
+ * `my_chat_member` updates are deliberately ONLY a health signal (bot added /
+ * removed) and never a confirmation source.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -38,7 +38,7 @@ import {
 } from "./registry.ts";
 
 export const GROUP_START_TTL_MS = 10 * 60 * 1000;
-/** Rechte, die der Deep-Link beim Gruppen-Beitreten anfordert. */
+/** Rights the deep link requests when joining the group. */
 export const GROUP_START_ADMIN_PARAMS = "invite_users+delete_messages";
 
 export type GroupStartState = {
@@ -83,16 +83,16 @@ export function readGroupStartState(cwd: string): GroupStartState | null {
   return readJson(groupStartFile(cwd));
 }
 
-// ─── Offboarding-Sperre: disabled-Tombstones (überleben Registry-Rebuilds) ────
-// Ein Reset, der nur die Bindungs-/Pairing-Dateien LÖSCHT, ist keine sichere
-// Sperre: ein alter `TELEGRAM_CHAT_ID`/Allowlist-Env-Wert würde den Chat bei
-// expliziter chat_id wieder erlauben. Deshalb liegt die Sperre zusätzlich als
-// Workspace-Tombstone vor: `<cwd>/.mux/telegram-disabled-chats.json` mit
+// ─── Offboarding lock: disabled tombstones (survive registry rebuilds) ────────
+// A reset that only DELETES the binding/pairing files is not a safe lock: an old
+// `TELEGRAM_CHAT_ID`/allowlist env value would allow the chat again for an
+// explicit chat_id. The lock therefore also exists as a workspace tombstone:
+// `<cwd>/.mux/telegram-disabled-chats.json` with
 //   { "chats": [{ "chatId": "424242", "reason": "user-reset" }] }
-// `syncWorkspaceClaims` spiegelt jeden Eintrag bei JEDEM Session-Start als
-// disabled-Claim (Reason bleibt erhalten) — ein Registry-Rebuild reaktiviert
-// den Chat nicht. Freigabe ist bewusst eine EXPLIZITE Handlung (Eintrag aus der
-// Datei entfernen; es gibt bewusst kein Tool dafür).
+// `syncWorkspaceClaims` mirrors every entry on EVERY session start as a disabled
+// claim (the reason is kept) — a registry rebuild does not re-enable the chat.
+// Clearing it is deliberately an EXPLICIT action (remove the entry from the
+// file; there is deliberately no tool for it).
 
 export type DisabledChat = { chatId: string; reason: string };
 
@@ -106,9 +106,9 @@ function validChatIdRef(v: unknown): string | null {
 }
 
 /**
- * Disabled-Tombstones lesen. Ungültige Einträge werden SICHER IGNORIERT
- * (fehlende/leere/fremd formatierte chatId, kein Array, kaputte Datei) — die
- * Datei kippt nie und entfernt niemals eine Sperre.
+ * Read disabled tombstones. Invalid entries are SAFELY IGNORED
+ * (missing/empty/oddly formatted chatId, no array, broken file) — the file never
+ * crashes and never removes a lock.
  */
 export function readDisabledChats(cwd: string): DisabledChat[] {
   const doc = readJson(disabledChatsFile(cwd));
@@ -126,10 +126,10 @@ export function readDisabledChats(cwd: string): DisabledChat[] {
 }
 
 /**
- * Tombstone setzen/ergänzen (atomic merge, dedup). Wird von `unbindGroup`
- * benutzt: eine Disabled-Sperre überlebt einen Registry-Rebuild und wird bei
- * jedem Session-Start als disabled-Claim gespiegelt. Entfernen bleibt bewusst
- * nur manuell (Datei) — kein Tool hebt eine Sperre still auf.
+ * Set/extend a tombstone (atomic merge, dedup). Used by `unbindGroup`: a disabled
+ * lock survives a registry rebuild and is mirrored as a disabled claim on every
+ * session start. Removing it stays deliberately manual (the file) — no tool
+ * lifts a lock silently.
  */
 export function addDisabledChat(cwd: string, chatId: unknown, reason: string): boolean {
   const chat = validChatIdRef(chatId);
@@ -146,7 +146,7 @@ export function addDisabledChat(cwd: string, chatId: unknown, reason: string): b
   } catch { return false; }
 }
 
-/** Ist der Chat durch einen Tombstone gesperrt? (rein lesend, nie werfen) */
+/** Is the chat locked by a tombstone? (read-only, never throws) */
 export function disabledChatReason(cwd: string, chatId: unknown): string | null {
   const want = validChatIdRef(chatId);
   if (!want) return null;
@@ -155,7 +155,7 @@ export function disabledChatReason(cwd: string, chatId: unknown): string | null 
 }
 
 
-/** Neuen Start-Group-Token erzeugen (atomic; ersetzt einen abgelaufenen/consumed). */
+/** Create a new start-group token (atomic; replaces an expired/consumed one). */
 export function createGroupStart(cwd: string, ttlMs = GROUP_START_TTL_MS): { token: string; expiresAt: number } {
   const token = randomBytes(8).toString("hex");
   const expiresAt = Date.now() + ttlMs;
@@ -169,8 +169,8 @@ function sameToken(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** Formal gültiger Token (nicht abgelaufen, nicht consumiert) — reine Prüfung.
- *  Vergleich konstant Zeit (wie das private Pairing). */
+/** Formally valid token (not expired, not consumed) — pure check.
+ *  Constant-time comparison (like the private pairing). */
 export function peekGroupStart(cwd: string, token: unknown): boolean {
   const t = String(token ?? "").trim();
   const doc = readGroupStartState(cwd);
@@ -178,7 +178,7 @@ export function peekGroupStart(cwd: string, token: unknown): boolean {
   return sameToken(doc.token, t);
 }
 
-/** Token consumieren (erst nach erfolgreichem Proposal-Ingress aufrufen). */
+/** Consume the token (call only after a successful proposal ingress). */
 export function consumeGroupStart(cwd: string, token: unknown): boolean {
   const t = String(token ?? "").trim();
   const doc = readGroupStartState(cwd);
@@ -187,7 +187,7 @@ export function consumeGroupStart(cwd: string, token: unknown): boolean {
   return true;
 }
 
-/** Nach erfolgreichem Proposal: chatId als pending markieren (Confirm prüft das). */
+/** After a successful proposal: mark chatId as pending (confirm checks it). */
 export function markGroupProposed(cwd: string, chatId: unknown): boolean {
   const chat = validId(chatId);
   const doc = readGroupStartState(cwd);
@@ -196,7 +196,7 @@ export function markGroupProposed(cwd: string, chatId: unknown): boolean {
   return true;
 }
 
-/** Bestätigte Gruppen-Bindung lesen — space-validiert (fremde Datei ⇒ null). */
+/** Read the confirmed group binding — space-validated (foreign file ⇒ null). */
 export function readGroupBinding(cwd: string, space?: string): GroupBinding | null {
   const doc = readJson(groupBindingFile(cwd));
   if (!doc || doc.kind !== "group" || typeof doc.chatId !== "string" || typeof doc.space !== "string") return null;
@@ -206,11 +206,11 @@ export function readGroupBinding(cwd: string, space?: string): GroupBinding | nu
 }
 
 /**
- * Bot-MITGLIEDSCHAFT in einem Chat prüfen (getMe + getChatMember).
- * User-Entscheid: Admin-Rechte sind NICHT erforderlich — jeder Status außer
- * `left`/`kicked` (member, administrator, creator, …) gilt als Zugriff.
- * API-Fehler sind fail-closed (kein Confirm auf Verdacht), ein leerer Status
- * zählt ebenfalls als nicht prüfbar.
+ * Check bot MEMBERSHIP in a chat (getMe + getChatMember).
+ * User decision: admin rights are NOT required — every status except
+ * `left`/`kicked` (member, administrator, creator, …) counts as access.
+ * API errors are fail-closed (no confirmation on suspicion), an empty status
+ * counts as unverifiable as well.
  */
 export async function checkGroupMembership(token: string, chatId: string): Promise<{ ok: boolean; member: boolean; error?: string }> {
   try {
@@ -230,11 +230,10 @@ export async function checkGroupMembership(token: string, chatId: string): Promi
 export type ConfirmResult = { ok: boolean; error?: string };
 
 /**
- * Gruppen-Bindung bestätigen. Prüft: pending + chatId + Space (aus cwd
- * berechnet) + Bot-MITGLIEDSCHAFT (Admin-Rechte nicht erforderlich). Erfolg
- * schreibt die Bindung, claimt den Chat im
- * Registry (Kollision ⇒ deny) und DEAKTIVIERT die bisherige Legacy-Bindung
- * dieses Workspaces (inbound + outbound).
+ * Confirm the group binding. Checks: pending + chatId + space (computed from
+ * cwd) + bot MEMBERSHIP (admin rights not required). Success writes the binding,
+ * claims the chat in the registry (collision ⇒ deny) and DISABLES the previous
+ * legacy binding of this workspace (inbound + outbound).
  */
 export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   token?: string;
@@ -257,17 +256,17 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   const bindingFile = groupBindingFile(cwd);
   const startFile = groupStartFile(cwd);
   if (readGroupBinding(cwd, space)) return { ok: false, error: "group already confirmed for this workspace" };
-  // Die Mitgliedschaftsprüfung ist Pflicht: ohne Bot-Token kann sie nicht laufen
-  // ⇒ fail-closed (kein Bestätigen auf Verdacht).
+  // The membership check is mandatory: without a bot token it cannot run ⇒
+  // fail-closed (no confirmation on suspicion).
   const botToken = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
-  if (!botToken) return { ok: false, error: "TELEGRAM_BOT_TOKEN fehlt — Bot-Mitgliedschaft kann nicht geprüft werden (fail-closed)" };
+  if (!botToken) return { ok: false, error: "TELEGRAM_BOT_TOKEN is missing — bot membership cannot be verified (fail-closed)" };
   const membershipCheck = opts.membershipCheck ?? ((t: string, c: string) => checkGroupMembership(t, c));
   const membership = await membershipCheck(botToken, chat);
   if (!membership.ok) return { ok: false, error: `cannot verify bot membership: ${membership.error}` };
   if (!membership.member) return { ok: false, error: "bot is not a member of that chat (left/kicked) — add it to the group first" };
 
-  // Snapshots für den transaktionalen Rollback (Review-Punkt 2 + Punkt 3):
-  // Claims, ROHER Bindungs-Dateiinhalt (auch bei ungültiger/alte Datei),
+  // Snapshots for the transactional rollback: claims, the RAW binding file
+  // content (even for an invalid/old file),
   // Start-State UND der Start-Token-Index-Eintrag.
   const prevGroupClaim: ChatClaim | null = readRegistry(dir).chats?.[chat] ?? null;
   const legacy = readWorkspacePairing(cwd, space);
@@ -278,7 +277,7 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
 
   const rollback = (why: string): ConfirmResult => {
     // Reihenfolge: Registry (Claims + Token-Index) → Bindungs-Datei → Start-State.
-    // Jede Rückgabe wird geprüft: ein fehlgeschlagener Restore darf NICHT als
+    // Every result is checked: a failed restore must NOT count as
     // "unchanged" meldepflichtig sein.
     const failed: string[] = [];
     if (!restoreChatClaim(chat, prevGroupClaim, dir)) failed.push(`chat-claim ${chat}`);
@@ -286,7 +285,7 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
     if (doc.token && !restoreStartToken(doc.token, prevStartEntry, dir)) failed.push("start-token-index");
     try {
       if (prevBindingRaw !== null) {
-        // ROHEN Inhalt zurück (atomisch), statt bloß zu prüfen, ob die Datei existiert.
+        // raw content back (atomically) instead of only checking that the file exists.
         const tmp = `${bindingFile}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
         fs.mkdirSync(path.dirname(bindingFile), { recursive: true });
         fs.writeFileSync(tmp, prevBindingRaw);
@@ -298,18 +297,18 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
     try { writeJsonAtomic(startFile, doc); } catch { failed.push("start-state"); }
     return failed.length === 0
       ? { ok: false, error: `group bind failed (${why}) — rolled back, chat and legacy binding unchanged` }
-      : { ok: false, error: `group bind failed (${why}) — ROLLBACK UNVOLLSTÄNDIG (${failed.join(", ")}): Zustand kann geändert sein, bitte prüfen` };
+      : { ok: false, error: `group bind failed (${why}) — INCOMPLETE ROLLBACK (${failed.join(", ")}): state may have changed, please verify` };
   };
 
-  // Claim ZUERCH setzen: bei einer Kollision darf KEIN Bindungs-Artefakt und
-  // keine Legacy-Deaktivierung zurückbleiben (der Chat bleibt wie er war).
+  // Set the claim FIRST: on a collision no binding artefact and no legacy
+  // deactivation may be left behind (the chat stays as it was).
   const claim = claimChat(cwd, { space, chatId: chat, kind: "group", source: "group-binding" }, dir);
   if (!claim.ok && claim.reason === "collision") {
     return { ok: false, error: `chat ${chat} is claimed by another workspace (conflict — denied for everyone)` };
   }
   if (!claim.ok) return { ok: false, error: "registry claim failed — group not bound (retry)" };
 
-  // Schreibphase — jeder Fehlschlag rollt ALLES zurück (Claim, Bindung, Start-State, Legacy).
+  // Write phase — every failure rolls EVERYTHING back (claim, binding, start state, legacy).
   try {
     const legacyDisabled = legacySuperseded ? { chatId: legacy!.chatId, disabledAt: new Date().toISOString() } : undefined;
     opts.onWrite?.(bindingFile);
@@ -317,7 +316,7 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
       space, chatId: chat, kind: "group", confirmedAt: new Date().toISOString(), ...(legacyDisabled ? { legacyDisabled } : {}),
     });
     if (legacyDisabled) {
-      // "absent" ist kein Fehler (es gab keinen Legacy-Claim); "failed" rollt zurück.
+      // "absent" is not an error (there was no legacy claim); "failed" rolls back.
       const disable = opts.disableChatImpl ?? ((sp: string, id: string, reason: string, d: string) => disableChatResult(sp, id, reason, d));
       const disableRes = disable(space, legacyDisabled.chatId, "superseded-by-group", dir);
       if (disableRes !== "disabled" && disableRes !== "absent") throw new Error("legacy claim could not be disabled");
@@ -345,8 +344,8 @@ export type EnsureGroupResult = {
 
 /**
  * Start-Group-Link sicherstellen (reuse/pending/lock wie das private
- * Auto-Pairing): gültiger offener Token wird wiederverwendet, eine offene
- * Proposal nie überschrieben, abgelaufene Tokens neu erzeugt. Der Token-Hash
+ * auto pairing): a valid open token is reused, an open proposal is never
+ * overwritten, expired tokens are recreated. The token hash
  * landet im Registry (Roh-Token bleibt lokal).
  */
 export async function ensureGroupStart(cwd: string, opts?: {
@@ -377,15 +376,15 @@ export async function ensureGroupStart(cwd: string, opts?: {
       }
       const indexed = registerStartToken(token!, cwd, space, Math.max(1000, Number(expiresAt) - Date.now()), dir);
       if (!indexed) {
-        // Ohne Registry-Eintrag wäre der Link nicht routbar → kein Link anzeigen.
-        return { status: "error", reason: "Registry-Claim fehlgeschlagen — Link wäre nicht routbar" };
+        // Without a registry entry the link would not be routable → show no link.
+        return { status: "error", reason: "registry claim failed — the link would not be routable" };
       }
       const getUsername = opts?.getUsername ?? (async () => {
         const botToken = opts?.token ?? process.env.TELEGRAM_BOT_TOKEN;
         return botToken ? (await import("./api.ts")).getBotUsername(botToken) : null;
       });
       const username = await getUsername();
-      if (!username) return { status: "token-only", token, expiresAt, reason: "getMe nicht erreichbar" };
+      if (!username) return { status: "token-only", token, expiresAt, reason: "getMe unreachable" };
       return {
         status: "link", token, expiresAt,
         link: `https://t.me/${username}?startgroup=${token}&admin=${GROUP_START_ADMIN_PARAMS}`,
@@ -408,7 +407,7 @@ export type GroupChatDetails = {
   chatId?: string;
 };
 
-/** Anzegezustand für die Chat-Nachricht (Modell-Content bleibt tokenfrei). */
+/** Display state for the chat message (the model content stays token-free). */
 export type GroupOnboardingState =
   | { kind: "confirmed"; chatId: string }
   | { kind: "pending"; chatId?: string }
@@ -439,8 +438,8 @@ export async function groupOnboardingState(cwd: string, opts?: {
   return { kind: "hidden", reason: r.reason };
 }
 
-/** Outbound-/Inbound-Sicht eines Workspaces auf seinen (Legacy-)Chat. */
-/** Kurzfaktor für Diagnosen: Token-Hash (nie der Roh-Token). */
+/** Outbound/inbound view of a workspace on its (legacy) chat. */
+/** Short reference for diagnostics: the token hash (never the raw token). */
 export function startTokenHashRef(cwd: string): string | null {
   const st = readGroupStartState(cwd);
   return st?.token ? tokenIndexHash(st.token) : null;
@@ -450,8 +449,8 @@ export function legacyStatus(cwd: string, space?: string): { legacyChatId: strin
   const s = space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
   const legacy = readWorkspacePairing(cwd, s);
   const binding = readGroupBinding(cwd, s);
-  // Disabled gilt sowohl durch die Gruppen-Bindung (superseded) als auch durch
-  // einen Tombstone (z.B. nach unbindGroup) — beides ist kein Fallback-Pfad.
+  // Disabled applies both through the group binding (superseded) and through a
+  // tombstone (e.g. after unbindGroup) — neither is a fallback path.
   const tombstoned = !!legacy && !!disabledChatReason(cwd, legacy.chatId);
   return {
     legacyChatId: legacy?.chatId ?? null,
@@ -463,21 +462,21 @@ export function legacyStatus(cwd: string, space?: string): { legacyChatId: strin
 export type UnbindResult = { ok: boolean; chatId?: string; error?: string; note?: string };
 
 /**
- * Gruppen-Bindung des Workspaces aufheben (Offboarding).
+ * Remove the workspace's group binding (offboarding).
  *
  * Bewusste Entscheidungen:
- *  - Der Registry-Claim wird **deaktiviert**, nicht gelöscht (`disableChatResult`
- *    mit Reason `unbound`): ein gelöschter Claim würde es einem fremden Workspace
- *    ermöglichen, den Chat sofort zu übernehmen. Disabled + Tombstone verhindern
- *    das auch nach einem Registry-Rebuild.
- *  - zusätzlich ein Disabled-Tombstone (`.mux/telegram-disabled-chats.json`,
- *    Reason `unbound`), damit die Sperre Datei-basiert überlebt.
- *  - Die Legacy-Bindung (`.mux/telegram-workspace.json`) wird NICHT gelöscht und
- *    NICHT re-aktiviert: ihr Chat bekommt einen Tombstone (`unbound-legacy`) —
- *    es gibt nach dem Unbind keinen stillen Fallback auf den alten globalen Chat.
- *  - Bindungs- und Start-Datei werden entfernt, der Start-Token-Index-Eintrag
- *    geraumt → der Workspace ist wieder im Onboarding-Zustand (/reload zeigt
- *    den Gruppen-Link erneut).
+ *  - the registry claim is **disabled**, not deleted (`disableChatResult` with
+ *    reason `unbound`): a deleted claim would let a foreign workspace take the
+ *    chat over immediately. Disabled + tombstone prevent that even after a
+ *    registry rebuild.
+ *  - additionally a disabled tombstone (`.mux/telegram-disabled-chats.json`,
+ *    reason `unbound`) so the lock survives on a file basis.
+ *  - the legacy binding (`.mux/telegram-workspace.json`) is NOT deleted and NOT
+ *    re-enabled: its chat gets a tombstone (`unbound-legacy`) — after unbinding
+ *    there is no silent fallback to the old global chat.
+ *  - the binding and start files are removed and the start token index entry is
+ *    cleared → the workspace is back in the onboarding state (/reload shows the
+ *    group link again).
  */
 export function unbindGroup(cwd: string, opts: { dir?: string; space?: string; chatId?: unknown } = {}): UnbindResult {
   const dir = opts.dir ?? defaultRegistryDir();
@@ -489,9 +488,9 @@ export function unbindGroup(cwd: string, opts: { dir?: string; space?: string; c
   const chatId = binding.chatId;
   const startState = readGroupStartState(cwd);
 
-  // 1) Registry-Claim deaktivieren (nicht löschen — keine fremde Übernahme).
+  // 1) Disable the registry claim (do not delete — no foreign takeover).
   const claimRes = disableChatResult(space, chatId, "unbound", dir);
-  // 2) Datei-basierter Tombstone (überlebt Registry-Rebuilds).
+  // 2) File-based tombstone (survives registry rebuilds).
   addDisabledChat(cwd, chatId, "unbound");
   // 3) Legacy-Bindung bleibt deaktiviert (kein automatischer Fallback).
   const legacy = readWorkspacePairing(cwd, space);
@@ -499,7 +498,7 @@ export function unbindGroup(cwd: string, opts: { dir?: string; space?: string; c
     addDisabledChat(cwd, legacy.chatId, "unbound-legacy");
     disableChatResult(space, legacy.chatId, "unbound-legacy", dir);
   }
-  // 4) Bindung + Start-State entfernen, Token-Index räumen.
+  // 4) Remove the binding + start state, clear the token index.
   try {
     fs.rmSync(groupBindingFile(cwd), { force: true });
     fs.rmSync(groupStartFile(cwd), { force: true });
@@ -527,8 +526,8 @@ export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: s
   }
   const legacy = readWorkspacePairing(cwd, space);
   if (legacy && legacy.chatId !== binding?.chatId) {
-    // Eine in der Bindung dokumentierte Legacy-Deaktivierung wird RESPEKTIERT —
-    // ein Session-Start re-enabled keinen deaktivierten Chat.
+    // A legacy deactivation documented in the binding is RESPECTED — a session
+    // start does not re-enable a disabled chat.
     const superseded = binding?.legacyDisabled?.chatId === legacy.chatId;
     const res = claimChat(cwd, {
       space, chatId: legacy.chatId, kind: "private", source: "workspace-file",
@@ -538,15 +537,15 @@ export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: s
     if (!res.ok && res.reason === "collision") out.collision = true;
     if (!res.ok && !res.reason) out.error = `legacy claim failed for ${legacy.chatId}`;
   }
-  // Offboarding-Sperre: disabled-Tombstones werden bei JEDEM Session-Start als
-  // disabled-Claim gespiegelt (Reason erhalten). Ein Registry-Rebuild oder ein
-  // alter Env-Wert reaktiviert den Chat dadurch NICHT; `claimChat` hebt einen
-  // bestehenden disabled-Claim nie still auf (`disabled !== false`).
+  // Offboarding lock: disabled tombstones are mirrored as disabled claims on
+  // EVERY session start (the reason is kept). A registry rebuild or an old env
+  // value does NOT re-enable the chat that way; `claimChat` never lifts an
+  // existing disabled claim silently (`disabled !== false`).
   const tombstones = readDisabledChats(cwd);
   if (tombstones.length) {
     const mirrored: string[] = [];
     for (const t of tombstones) {
-      if (t.chatId === binding?.chatId) continue; // die Gruppe ist bereits oben geclaimt
+      if (t.chatId === binding?.chatId) continue; // the group is already claimed above
       const res = claimChat(cwd, { space, chatId: t.chatId, kind: "private", source: "workspace-file", disabled: true, disabledReason: t.reason }, dir);
       mirrored.push(t.chatId);
       if (!res.ok && res.reason === "collision") out.collision = true;

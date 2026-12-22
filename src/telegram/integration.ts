@@ -1,21 +1,21 @@
 /**
  * pi-mux telegram — Integration in die pi-Session (Extension-Lebenszyklus).
  *
- * Eine kleine, testbare Hilfe um den Poller (src/telegram/runtime.ts →
- * ensurePoller) aus einer pi-Session heraus zu starten:
+ * A small, testable helper to start the poller (src/telegram/runtime.ts →
+ * ensurePoller) from a pi session:
  *
- *   - startet NUR bei explizitem Opt-in `TELEGRAM_POLL=1` — ohne das bleibt die
- *     Integration völlig still (kein Warning, kein Notify, kein Starteraufruf);
- *   - wird vom Aufrufer (src/index.ts) NACH erfolgreichem ensureServer aufgerufen —
- *     der Poller liefert Nachrichten über die Server-Ingress-Route ein, ohne
- *     laufenden Server ist die Zustellung wirkungslos;
- *   - Fehler UND Exceptions werden als Warning-Text zurückgegeben (nie werfen),
- *     der Token ist dabei immer redigiert;
- *   - der Starter ist injizierbar (`ensureImpl`) — Tests brauchen weder Node-Child
- *     noch Locks noch echte Umgebungsvariablen.
+ *   - starts ONLY with the explicit opt-in `TELEGRAM_POLL=1` — without it the
+ *     integration stays completely silent (no warning, no notify, no starter call);
+ *   - is called by the caller (src/index.ts) AFTER a successful ensureServer —
+ *     the poller delivers messages through the server ingress route, without a
+ *     running server delivery has no effect;
+ *   - errors AND exceptions are returned as warning text (never thrown), the
+ *     token is always redacted;
+ *   - the starter is injectable (`ensureImpl`) — tests need neither a node child
+ *     nor locks nor real environment variables.
  *
- * Lebensdauer wie der mux-Server: workspace-weit, detached, überlebt
- * session_shutdown — gestoppt wird hier NICHTS (kein Stop/Kill).
+ * Lifetime like the mux server: workspace-wide, detached, survives
+ * session_shutdown — nothing is stopped here (no stop/kill).
  */
 import { ensurePoller } from "./runtime.ts";
 import { redactSecret } from "./shared.ts";
@@ -24,27 +24,27 @@ import { groupOnboardingState, readGroupBinding, syncWorkspaceClaims, type Group
 import { checkGroupHealth, type GroupHealth } from "./router.ts";
 
 export type PollerStartOutcome = {
-  /** true = Poller-Spawn angestoßen (oder bereits laufend). */
+  /** true = a poller spawn was triggered (or one is already running). */
   ok: boolean;
-  /** true = nichts getan, weil das Opt-in fehlt (Aufrufer bleibt komplett still). */
+  /** true = nothing done because the opt-in is missing (the caller stays silent). */
   skipped?: boolean;
-  /** Warning-Text für ctx.ui.notify — niemals leer, niemals mit dem Token. */
+  /** Warning text for ctx.ui.notify — never empty, never containing the token. */
   warning?: string;
 };
 
 export type PollerStartOptions = {
-  /** Env-Wert für TELEGRAM_POLL (Default: process.env.TELEGRAM_POLL). */
+  /** Env value for TELEGRAM_POLL (default: process.env.TELEGRAM_POLL). */
   poll?: string;
-  /** Bot-Token (Default: process.env.TELEGRAM_BOT_TOKEN) — nur für Tests/Override. */
+  /** Bot token (default: process.env.TELEGRAM_BOT_TOKEN) — for tests/overrides only. */
   token?: string;
-  /** Injizierbarer Starter (Default: ensurePoller aus runtime.ts). */
+  /** Injectable starter (default: ensurePoller from runtime.ts). */
   ensureImpl?: (cwd: string) => { ok: boolean; spawned?: boolean; already?: boolean; error?: string };
 };
 
 /**
- * Poller-startversuch für eine Session. Wirft NIE.
- * Rückgabe deterministisch: {ok:false, skipped:true} bei Opt-out, sonst
- * {ok, warning?}. Ein `already` (lebender Holder) ist kein Fehler.
+ * Poller start attempt for one session. NEVER throws.
+ * Deterministic result: {ok:false, skipped:true} on opt-out, otherwise
+ * {ok, warning?}. An `already` (live holder) is not an error.
  */
 export function startTelegramPoller(cwd: string, opts?: PollerStartOptions): PollerStartOutcome {
   const token = opts?.token ?? process.env.TELEGRAM_BOT_TOKEN;
@@ -54,8 +54,8 @@ export function startTelegramPoller(cwd: string, opts?: PollerStartOptions): Pol
   // Opt-out: komplett still — kein Starteraufruf, keine Meldung.
   if (poll !== "1") return { ok: false, skipped: true };
 
-  // Opt-in ohne Token ist eine unvollständige Konfiguration → Warning.
-  if (!token) return { ok: false, warning: "TELEGRAM_POLL=1 gesetzt, aber TELEGRAM_BOT_TOKEN fehlt — Poller nicht gestartet." };
+  // Opt-in without a token is an incomplete configuration → warning.
+  if (!token) return { ok: false, warning: "TELEGRAM_POLL=1 is set but TELEGRAM_BOT_TOKEN is missing — poller not started." };
 
   let res: { ok: boolean; spawned?: boolean; already?: boolean; error?: string };
   try {
@@ -63,27 +63,27 @@ export function startTelegramPoller(cwd: string, opts?: PollerStartOptions): Pol
   } catch (e: any) {
     return { ok: false, warning: redactSecret(token, `Poller-Start fehlgeschlagen: ${e?.message || e}`) };
   }
-  // Nur ein ausdrücklich wahres `ok` ist Erfolg: undefined/null/false (kaputter
-  // Starter, falsche Signatur) sind ein Fehler, nicht stilles Scheitern.
+  // Only an explicitly true `ok` counts as success: undefined/null/false (broken
+  // starter, wrong signature) is an error, not a silent failure.
   if (res?.ok === true) return { ok: true };
   return { ok: false, warning: redactSecret(token, String(res?.error || "Poller-Start fehlgeschlagen (unbekannter Fehler)")) };
 }
 
-/** Lifecycle-Räumarbeit bei wiederholtem session_start (/new, /reload): vorherigen
- *  Pairing-Listener disposen und das alte Widget über den NEUEN ctx löschen,
- *  bevor runTelegramSessionSteps läuft — sonst Listener-Leak/stale Widget bei
- *  Opt-out oder Agentenwechsel. Wirft nie. */
+/** Lifecycle cleanup on repeated session_start (/new, /reload): dispose the
+ *  previous pairing listener and clear the old widget through the NEW ctx before
+ *  runTelegramSessionSteps runs — otherwise listener leaks/stale widgets on
+ *  opt-out or agent changes. Never throws. */
 export function clearTelegramWidget(prevDispose: (() => void) | null, setPairingWidget?: (lines: string[] | undefined) => void): void {
-  try { prevDispose?.(); } catch { /* Listener schon weg */ }
+  try { prevDispose?.(); } catch { /* listener already gone */ }
   try { setPairingWidget?.(undefined); } catch { /* Widget optional */ }
 }
 
 // ─── Session-Schritte: Server → Poller → Auto-Pairing (+ pi-Widget) ───────────
 
 export type SessionStepsOpts = {
-  /** Name des aktuellen Agenten (für ROUTE_TO-Prüfung). */
+  /** Name of the current agent (for the ROUTE_TO check). */
   agentName?: string;
-  /** true falls der Agent ein parent deklariert (Auto-Pairing nur für elternlose Zielagenten). */
+  /** true if the agent declares a parent (auto pairing only for parent-less targets). */
   hasParent?: boolean;
   /** Zielagent-Name (Default process.env.TELEGRAM_ROUTE_TO || "orchestrator"). */
   routeTo?: string;
@@ -91,20 +91,20 @@ export type SessionStepsOpts = {
   poll?: string;
   /** TELEGRAM_AUTO_PAIR-Wert (Default process.env) — "0" = Opt-out. */
   autoPair?: string;
-  /** TELEGRAM_GROUP_MODE-Wert (Default process.env) — "0" = Group-Mode aus
-   *  (Rollback: privates Auto-Pairing wie bisher, kein Gruppen-Onboarding). */
+  /** TELEGRAM_GROUP_MODE value (default process.env) — "0" = group mode off
+   *  (rollback: private auto pairing as before, no group onboarding). */
   groupMode?: string;
   /** Bot-Token (Default process.env.TELEGRAM_BOT_TOKEN). */
   token?: string;
-  /** Server-Verfügbarkeit (Default: true — der Aufrufer hat ensureServer schon geprüft). */
+  /** Server availability (default: true — the caller already checked ensureServer). */
   ensureServerImpl?: () => Promise<boolean> | boolean;
-  /** Poller-Start (Default startTelegramPoller) — injizierbar für Tests. */
+  /** Poller start (default startTelegramPoller) — injectable for tests. */
   pollerImpl?: (cwd: string) => PollerStartOutcome;
-  /** Widget-Zustand (Default pairingWidgetState) — injizierbar für Tests. */
+  /** Widget state (default pairingWidgetState) — injectable for tests. */
   widgetStateImpl?: (cwd: string) => Promise<WidgetState>;
   /** getUsername-Injection (Tests: kein echtes getMe). */
   getUsername?: () => Promise<string | null>;
-  /** Globales Verzeichnis für Registry/Claims (Default: globalLockDir). */
+  /** Global directory for registry/claims (default: globalLockDir). */
   globalDir?: string;
   /** Gruppen-Onboarding-State (Tests injizieren). */
   groupStateImpl?: (cwd: string) => Promise<GroupOnboardingState> | GroupOnboardingState;
@@ -116,22 +116,22 @@ export type SessionStepsOpts = {
 export type SessionStepsResult = {
   poller?: PollerStartOutcome;
   autoPair?: { ran: boolean; skipped?: string; state?: WidgetState };
-  /** Workspace-Gruppe: Health (Bindung vorhanden) oder Onboarding-State. */
+  /** Workspace group: health (binding exists) or onboarding state. */
   group?: { ran: boolean; skipped?: string; chatId?: string; health?: GroupHealth; state?: GroupOnboardingState };
 };
 
 /**
  * Telegram-Session-Schritte in REIHENFOLGE Server → Router → Workspace-Gruppe
- * (Health bei bestehender Bindung, sonst Start-Group-Onboarding) → privates
- * Auto-Pairing. Group-Mode ist Default: das private Auto-Pairing wird dadurch
- * unterdrückt (kein duales Onboarding) und läuft nur mit
- * TELEGRAM_GROUP_MODE=0 (dokumentierter Rollback).
- * Wirft NIE; Fehler werden als Warning gemeldet (Token redigiert). Auto-Pairing
- * läuft nur wenn: Server ok, Poller aktiv (TELEGRAM_POLL=1), TELEGRAM_AUTO_PAIR≠0,
- * Agent ist das ROUTE_TO-Ziel (Default orchestrator), Agent hat kein parent und
- * kein bestätigter Workspace-Chat existiert. Der State wird zurückgegeben —
- * die Anzeige erfolgt als Chat-Nachricht im Aufrufer (index.ts + chat.ts),
- * NICHT als Widget und OHNE Listener.
+ * (health when a binding exists, otherwise start-group onboarding) → private
+ * auto pairing. Group mode is the default: the private auto pairing is thereby
+ * suppressed (no dual onboarding) and only runs with
+ * TELEGRAM_GROUP_MODE=0 (documented rollback).
+ * NEVER throws; errors are reported as warnings (token redacted). Auto pairing
+ * only runs when: server ok, poller active (TELEGRAM_POLL=1), TELEGRAM_AUTO_PAIR≠0,
+ * the agent is the ROUTE_TO target (default orchestrator), the agent has no
+ * parent and no confirmed workspace chat exists. The state is returned —
+ * the display happens as a chat message in the caller (index.ts + chat.ts),
+ * NOT as a widget and WITHOUT a listener.
  */
 export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpts = {}): Promise<SessionStepsResult> {
   const token = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
@@ -140,11 +140,11 @@ export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpt
   const notify = opts.notify ?? (() => {});
   const out: SessionStepsResult = {};
 
-  // 1) Server — ohne ihn wäre die Ingress-Zustellung wirkungslos.
+  // 1) Server — without it ingress delivery has no effect.
   let serverOk = true;
   try { serverOk = (await (opts.ensureServerImpl ?? (async () => true))()) === true; } catch { serverOk = false; }
   if (!serverOk) {
-    out.autoPair = { ran: false, skipped: "server-nicht-erreichbar" };
+    out.autoPair = { ran: false, skipped: "server-unreachable" };
     return out;
   }
 
@@ -153,58 +153,58 @@ export async function runTelegramSessionSteps(cwd: string, opts: SessionStepsOpt
   out.poller = poller;
   if (poller.warning) notify(poller.warning, "warning");
 
-  // Gate für die Telegram-Onboarding-Schritte: Poller aktiv, Token, elternloses
-  // ROUTE_TO-Ziel (wie beim privaten Auto-Pairing).
+  // Gate for the telegram onboarding steps: poller active, token, parent-less
+  // ROUTE_TO target (like the private auto pairing).
   const onboardOk = poller.ok === true && !poller.skipped && !!token
     && (opts.agentName ?? "") === routeTo && !opts.hasParent;
-  const onboardSkip = poller.skipped || poller.ok !== true ? "poller-nicht-aktiv"
-    : !token ? "kein-token"
-    : (opts.agentName ?? "") !== routeTo ? "falscher-agent" : "parent-deklariert";
-  // Group-Mode ist DEFAULT: privates Auto-Pairing bleibt nur im expliziten
-  // Legacy-Modus (TELEGRAM_GROUP_MODE=0) sichtbar — kein duales Onboarding.
+  const onboardSkip = poller.skipped || poller.ok !== true ? "poller-inactive"
+    : !token ? "no-token"
+    : (opts.agentName ?? "") !== routeTo ? "wrong-agent" : "parent-declared";
+  // Group mode is the DEFAULT: the private auto pairing stays visible only in the
+  // explicit legacy mode (TELEGRAM_GROUP_MODE=0) — no dual onboarding.
   const groupMode = String(opts.groupMode ?? process.env.TELEGRAM_GROUP_MODE ?? "1") !== "0";
 
-  // 3) Workspace-Gruppe: bestehende Bindung ⇒ Reload-Health (kein stiller
-  //    Legacy-Fallback), sonst Onboarding-Link als Chat-Nachricht.
+  // 3) Workspace group: existing binding ⇒ reload health (no silent legacy
+  //    fallback), otherwise the onboarding link as a chat message.
   if (!groupMode) {
     out.group = { ran: false, skipped: "group-mode-off" };
   } else if (!onboardOk) {
     out.group = { ran: false, skipped: onboardSkip };
   } else {
     try {
-      syncWorkspaceClaims(cwd, { dir: opts.globalDir }); // Routing-Zustand aus Workspace-Dateien spiegeln
+      syncWorkspaceClaims(cwd, { dir: opts.globalDir }); // mirror the routing state from the workspace files
       const binding = readGroupBinding(cwd);
       if (binding) {
         const health = (opts.healthImpl ?? ((c: string) => checkGroupHealth(c, { dir: opts.globalDir })))(cwd);
         out.group = { ran: true, chatId: binding.chatId, health };
-        if (!health.ok) notify(`mux: Telegram-Gruppe ${health.status}: ${health.detail ?? ""}`, "warning");
+        if (!health.ok) notify(`mux: Telegram group ${health.status}: ${health.detail ?? ""}`, "warning");
       } else {
         const state = await (opts.groupStateImpl ?? ((c: string) => groupOnboardingState(c, { dir: opts.globalDir, token })))(cwd);
         out.group = { ran: true, state };
       }
     } catch (e: any) {
-      out.group = { ran: false, skipped: "fehler" };
-      notify(redactSecret(token!, `Gruppen-Onboarding fehlgeschlagen: ${String(e?.message ?? e)}`), "warning");
+      out.group = { ran: false, skipped: "error" };
+      notify(redactSecret(token!, `Group onboarding failed: ${String(e?.message ?? e)}`), "warning");
     }
   }
 
-  // 4) Auto-Pairing (privater Chat) — nur NACH erfolgreichem Poller-Start, nur für
-  //    das elternlose ROUTE_TO-Ziel und NICHT mehr, wenn die Gruppe gebunden ist.
+  // 4) Auto pairing (private chat) — only AFTER a successful poller start, only
+  //    for the parent-less ROUTE_TO target and no longer when a group is bound.
   try {
     if (!onboardOk) { out.autoPair = { ran: false, skipped: onboardSkip }; return out; }
     if (autoPairEnv === "0") { out.autoPair = { ran: false, skipped: "opt-out" }; return out; }
     if (groupMode) { out.autoPair = { ran: false, skipped: "group-mode" }; return out; }
-    if (readGroupBinding(cwd)) { out.autoPair = { ran: false, skipped: "gruppe-gebunden" }; return out; }
+    if (readGroupBinding(cwd)) { out.autoPair = { ran: false, skipped: "group-bound" }; return out; }
 
     const widgetState = opts.widgetStateImpl ?? ((c: string) => pairingWidgetState(c, { token, getUsername: opts.getUsername }));
     const state = await widgetState(cwd);
     out.autoPair = { ran: true, state };
-    // Hinweis: KEIN Widget-Listener mehr — die Anzeige erfolgt als Chat-
-    // Nachricht (src/telegram/chat.ts) im Aufrufer (index.ts); Confirm läuft
-    // ohne Listener über den Pairing-Flow selbst.
+    // Note: NO widget listener anymore — the display is a chat message
+    // (src/telegram/chat.ts) in the caller (index.ts); confirmation runs without
+    // a listener through the pairing flow itself.
   } catch (e: any) {
-    out.autoPair = { ran: false, skipped: "fehler" };
-    notify(redactSecret(token, `Auto-Pairing fehlgeschlagen: ${String(e?.message || e)}`), "warning");
+    out.autoPair = { ran: false, skipped: "error" };
+    notify(redactSecret(token, `Auto pairing failed: ${String(e?.message || e)}`), "warning");
   }
   return out;
 }

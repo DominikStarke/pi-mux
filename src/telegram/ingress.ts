@@ -1,14 +1,14 @@
 /**
  * pi-mux telegram — Ingress-Handler (Factory).
  *
- * Externe Telegram-Nachrichten (vom Poller, loopback) direkt in die bestehende
- * Delivery-Pipeline: resolveTarget MIT Space- + Family-Filter (wirksam — ein Ziel
- * mit `parent` wird mit 403 blockiert, nie still), Offline → Outbox, klare
- * Fehler statt stiller Drops. Dedup liegt beim Client (seen-ring) — Redelivery
- * nutzt dieselbe id.
+ * External Telegram messages (from the poller, loopback) go straight into the
+ * existing delivery pipeline: resolveTarget WITH space + family filter (effective
+ * — a target with `parent` is blocked with 403, never silently), offline →
+ * outbox, clear errors instead of silent drops. Dedup lives at the client
+ * (seen ring) — redelivery reuses the same id.
  *
- * bewusst dependency-injiziert (conns/knownPeers/resolveTarget/… vom Server),
- * damit server.ts klein bleibt und der Handler standalone testbar ist.
+ * deliberately dependency-injected (conns/knownPeers/resolveTarget/… from the
+ * server) so server.ts stays small and the handler is testable standalone.
  */
 
 export type IngressDeps = {
@@ -54,8 +54,8 @@ export function createTelegramIngressHandler(deps: IngressDeps) {
       },
     };
 
-    // Zielauflösung MIT Space- + Family-Filter (externer Absender hat kein
-    // parent → familyOk lässt nur elternlose Ziele durch, wie gewünscht).
+    // Target resolution WITH space + family filter (the external sender has no
+    // parent → familyOk only lets parent-less targets through, as intended).
     const targets = resolveTarget(to, "telegram-ingress", space, undefined, undefined)
       .filter((c: any) => c.name !== "telegram" && c.name !== "telegram-ingress");
 
@@ -67,8 +67,8 @@ export function createTelegramIngressHandler(deps: IngressDeps) {
       });
     }
     if (targets.length === 0) {
-      // Space-Kandidaten mit identischem Namen prüfen: existiert der Name in
-      // diesem Space, aber der Family-Filter blockt ihn → 403 (deutlicher als
+      // Check the space candidates with the same name: if the name exists in
+      // this space but the family filter blocks it → 403 (clearer than
       // 404 „not connected").
       const t = to.toLowerCase();
       const spaceHit = [...conns.values()].some(
@@ -78,7 +78,7 @@ export function createTelegramIngressHandler(deps: IngressDeps) {
       if (spaceHit) {
         return json(res, 403, {
           ok: false,
-          error: `Family-Filter blockiert externe Zustellung an '${to}' (Ziel deklariert parent) — externe Nachrichten erreichen nur elternlose Ziele.`,
+          error: `Family filter blocks external delivery to '${to}' (the target declares parent) — external messages only reach parent-less targets.`,
         });
       }
       const offline = resolveOffline(to, "telegram-ingress", space, undefined);

@@ -297,8 +297,8 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
     fs.rmSync(path.join(dd, "registry.json")); fs.mkdirSync(path.join(dd, "registry.json")); // Registry unbeschreibbar
     return false;
   } });
-  check("TX3: Rollback-Fehler → klare Meldung, kein 'unchanged'-Anspruch",
-    r3.ok === false && /ROLLBACK UNVOLLSTÄNDIG/.test(r3.error ?? "") && !/unchanged/.test(r3.error ?? ""), r3.error);
+  check("TX3: rollback failure → clear message, no 'unchanged' claim",
+    r3.ok === false && /INCOMPLETE ROLLBACK/.test(r3.error ?? "") && !/unchanged/.test(r3.error ?? ""), r3.error);
 }
 
 // ─── 8. Review-Fixes 1/2/4: Registry-Fehler in der Confirm-Schreibphase ───────

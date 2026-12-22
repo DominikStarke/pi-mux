@@ -1,24 +1,25 @@
 /**
- * pi-mux telegram — SHARED ROUTER (ein Consumer pro Bot-Token).
+ * pi-mux telegram — SHARED ROUTER (one consumer per bot token).
  *
- * Ersetzt den Workspace-Poller im Dauerbetrieb: ein Prozess pollt `getUpdates`
- * und verteilt die Updates über die globale Registry an die Workspaces
+ * Replaces the per-workspace poller in normal operation: one process polls
+ * `getUpdates` and distributes the updates to the workspaces via the global
+ * registry
  * (chat_id → Workspace). Regeln:
  *  - genau EIN Consumer (Ownership liegt im globalen Router-Lock, runtime.ts);
- *  - unbekannter, ambivalenter oder deaktivierter Chat ⇒ default-deny
+ *  - unknown, ambiguous or disabled chat ⇒ default-deny
  *    (kein Frame, kein Raten, Diagnose im Registry-/Log-Strom);
- *  - `/start <token>` wird über den globalen Token-Hash-Index disambiguiert:
+ *  - `/start <token>` is disambiguated through the global token hash index:
  *    startTokens ⇒ Gruppen-Proposal, pairTokens ⇒ bestehendes privates
  *    Pairing-Proposal, beides nein ⇒ Drop;
- *  - `my_chat_member` / `chat_join_request` sind NOCH kein Routing ⇒ nur
- *    Health-Signal bzw. bewusst übersprungen;
- *  - ein Chat, der in einem registrierten Workspace per Tombstone
- *    (`.mux/telegram-disabled-chats.json`) deaktiviert ist, wird ZUERST geskippt
- *    (vor `/start`-Disambiguierung und normalem Routing) — ein Registry-Rebuild
- *    stellt ihn nicht wieder zu;
- *  - Offset ist zentral (`~/.mux/telegram/offset.json`) und wird nur nach
- *    erfolgreichem Ingress persistiert (Redelivery mit derselben id, Dedup beim
- *    Client bleibt).
+ *  - `my_chat_member` / `chat_join_request` are not routing yet ⇒ health signal
+ *    only, respectively deliberately skipped;
+ *  - a chat disabled through a tombstone in a registered workspace
+ *    (`.mux/telegram-disabled-chats.json`) is skipped FIRST (before the
+ *    `/start` disambiguation and normal routing) — a registry rebuild does not
+ *    re-enable it;
+ *  - the offset is central (`~/.mux/telegram/offset.json`) and is persisted only
+ *    after a successful ingress (redelivery with the same id, dedup at the
+ *    client).
  */
 import * as path from "node:path";
 import { computeSpaceId } from "../message/session.ts";
@@ -68,11 +69,11 @@ function cwdFor(dir: string, space: string): string {
 }
 
 /**
- * Defense-in-Depth: ist der Chat in einem der registrierten Workspaces per
- * Tombstone (`.mux/telegram-disabled-chats.json`) gesperrt? Der Router prüft das
- * ZUERST (vor `/start`-Disambiguierung und normalem Routing), damit ein
- * Registry-Rebuild den alten Chat nicht wieder zustellt — erst wenn das
- * Workspace-Sync läuft. Registry-Tombstones bleiben zusätzlich wirksam.
+ * Defense in depth: is the chat locked through a tombstone in one of the
+ * registered workspaces (`.mux/telegram-disabled-chats.json`)? The router checks
+ * that FIRST (before the `/start` disambiguation and normal routing) so a
+ * registry rebuild does not re-deliver the old chat — only the workspace sync
+ * can. Registry tombstones stay effective as well.
  */
 function tombstoneHit(dir: string, chatId: string): string | null {
   for (const w of listWorkspaces(dir)) {
@@ -82,7 +83,7 @@ function tombstoneHit(dir: string, chatId: string): string | null {
   return null;
 }
 
-/** Ein Durchlauf: holt Updates, routet sie, persistiert den zentralen Offset. */
+/** One pass: fetch updates, route them, persist the central offset. */
 export async function pollRoutedUpdates(opts: {
   token: string;
   dir?: string;
@@ -131,7 +132,7 @@ export async function pollRoutedUpdates(opts: {
     if (!Number.isFinite(uid)) { res.skipped++; continue; }
     if (!skipBacklog && uid < nextOffset) { res.skipped++; continue; } // Dedup
 
-    // Backlog-Modus: nur Offset weiterschieben, nichts zustellen.
+    // Backlog mode: advance the offset only, deliver nothing.
     if (skipBacklog) {
       nextOffset = Math.max(nextOffset, uid + 1);
       writeCentralOffset(nextOffset, dir); res.nextOffset = nextOffset;
@@ -141,20 +142,20 @@ export async function pollRoutedUpdates(opts: {
 
     const advance = () => { nextOffset = uid + 1; writeCentralOffset(nextOffset, dir); res.nextOffset = nextOffset; };
 
-    // ── my_chat_member: NUR Health-Signal, niemals Routing/Bestätigung ─────────
+    // ── my_chat_member: health signal only, never routing/confirmation ───────
     if (u.my_chat_member) {
       const m = u.my_chat_member;
       const chatId = m?.chat?.id != null ? String(m.chat.id) : null;
       const status = String(m?.new_chat_member?.status ?? "");
       if (chatId) {
-        // Health-Signal = MITGLIEDSCHAFT (Admin-Rechte sind nicht erforderlich).
+        // Health signal = MEMBERSHIP (admin rights are not required).
         const left = status === "left" || status === "kicked";
         noteChatHealth(chatId, { memberOk: !left, note: left ? `bot ${status}` : (status || "unbekannt") }, dir);
       }
       res.processed++; res.skipped++; advance();
       continue;
     }
-    // ── chat_join_request: Folgephase (MVP bewusst ohne Behandlung) ───────────
+    // ── chat_join_request: follow-up phase (deliberately unhandled in the MVP) ─
     if (u.chat_join_request) { res.skipped++; advance(); continue; }
 
     const kind = u.message ? "message" : u.edited_message ? "edited_message"
@@ -164,12 +165,12 @@ export async function pollRoutedUpdates(opts: {
     if (!kind || !chatId || !m) { res.skipped++; advance(); continue; }
     const text = String(m.text ?? m.caption ?? "");
 
-    // ── Offboarding-Sperre: disabled-Tombstone ⇒ skip, KEIN Ingress, kein Mapping ─
-    // Gilt für jede Art (normale Nachricht, edited, channel_post) UND für
-    // `/start <token>` (der Check liegt bewusst VOR der Disambiguierung).
+    // ── Offboarding lock: disabled tombstone ⇒ skip, NO ingress, no mapping ────
+    // Applies to every kind (normal message, edited, channel_post) AND to
+    // `/start <token>` (the check deliberately sits BEFORE the disambiguation).
     if (tombstoneHit(dir, chatId)) { res.skipped++; advance(); continue; }
 
-    // ── /start <token>: Disambiguierung über den globalen Hash-Index ─────────
+    // ── /start <token>: disambiguation via the global hash index ─────────────
     const sm = /^\/start(?:@\w+)?\s+(\S+)/.exec(text);
     if (sm) {
       const token = sm[1];
@@ -177,7 +178,7 @@ export async function pollRoutedUpdates(opts: {
       if (groupOwner) {
         const okIngress = await postIngress(c, {
           id: `tg-${uid}`, space: groupOwner.space, to: routeToFor(dir, groupOwner.space),
-          text: `[Telegram group] Chat ${chatId} hat den Gruppen-Start-Link geöffnet. Mit telegram_group_confirm("${chatId}") bestätigen (prüft Bot-Mitgliedschaft) — bis dahin bleibt die Gruppe ungebunden.`,
+          text: `[Telegram group] Chat ${chatId} opened the group start link. Confirm with telegram_group_confirm("${chatId}") (checks bot membership) — until then the group stays unbound.`,
           telegram: { chat_id: chatId, message_id: m.message_id ?? null, is_channel_post: kind.includes("channel") },
         });
         if (!okIngress) { res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed (group start)"); return res; }
@@ -185,7 +186,7 @@ export async function pollRoutedUpdates(opts: {
           && markGroupProposed(groupOwner.cwd, chatId)
           && removeStartToken(token, dir);
         if (!bookkeeping) {
-          // Buchführung fehlgeschlagen ⇒ Offset bleibt stehen, Retry mit derselben id.
+          // Bookkeeping failed ⇒ the offset stays put, retry with the same id.
           res.ok = false; res.error = redactSecret(opts.token, "group start bookkeeping failed (retry with same id)");
           return res;
         }
@@ -194,9 +195,9 @@ export async function pollRoutedUpdates(opts: {
       }
       const pairOwner = lookupPairToken(token, dir);
       if (pairOwner) {
-        // Bestehender privater Pairing-Flow — unveränderte Proposal-Semantik.
-        const proposal = `[Telegram pairing] Chat ${chatId} möchte pairen (Bot wurde mit /start <token> geöffnet). ` +
-          `Mit telegram_pairing_confirm("${chatId}") bestätigen — bis dahin bleibt der Chat unverändert.`;
+        // Existing private pairing flow — unchanged proposal semantics.
+        const proposal = `[Telegram pairing] Chat ${chatId} wants to pair (the bot was opened with /start <token>). ` +
+          `Confirm with telegram_pairing_confirm("${chatId}") — until then the chat stays unchanged.`;
         const okIngress = await postIngress(c, {
           id: `tg-${uid}`, space: pairOwner.space, to: routeToFor(dir, pairOwner.space), text: proposal,
           telegram: { chat_id: chatId, message_id: m.message_id ?? null, is_channel_post: kind.includes("channel") },
@@ -212,14 +213,14 @@ export async function pollRoutedUpdates(opts: {
         res.processed++; res.delivered++; advance();
         continue;
       }
-      // Weder Gruppen- noch Pairing-Token ⇒ wie eine NORMALE Nachricht behandeln:
-      // ein allowlisteter/gebundener Chat bleibt erreichbar, ein unbekannter Chat
-      // fällt unten über resolveChat auf default-deny zurück.
+      // Neither a group nor a pairing token ⇒ treat it like a NORMAL message:
+      // an allowlisted/bound chat stays reachable, an unknown chat falls back to
+      // default-deny through resolveChat below.
     }
 
     // ── normale Nachricht: chat_id → Workspace (default-deny) ────────────────
-    //Claims sind bei der Registrierung verbindlich gespiegelt — es gibt keinen
-    //Env-Fallback: unbekannt/ambivalent/deaktiviert ⇒ default-deny.
+    //Claims are mirrored mandatorily at registration — there is no env fallback:
+    //unknown/ambiguous/disabled ⇒ default-deny.
     const target = resolveChat(chatId, dir);
     if (!target.ok) { res.skipped++; advance(); continue; }
     if (!text.trim()) { res.skipped++; advance(); continue; }
@@ -236,15 +237,15 @@ export async function pollRoutedUpdates(opts: {
       },
     });
     if (!okIngress) { res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed"); return res; }
-    recordReply(ownerCwd, chatId, m.message_id); // erst nach erfolgreicher Zustellung
+    recordReply(ownerCwd, chatId, m.message_id); // only after successful delivery
     res.processed++; res.delivered++; advance();
   }
   return res;
 }
 
-/** Reload-Health: ist der Router lebendig und die Gruppen-Bindung gesund?
- *  Kein stiller Fallback — jeder Fehler ist eine Meldung. Reine Lese-Sicht
- *  (Registry/Files), injizierbar für Tests. */
+/** Reload health: is the router alive and the group binding healthy?
+ *  No silent fallback — every problem is reported. Pure read view (registry/
+ *  files), injectable for tests. */
 export type GroupHealth = {
   ok: boolean;
   status: "confirmed-healthy" | "no-group" | "router-dead" | "router-blocked" | "bot-not-member" | "binding-invalid";
@@ -266,30 +267,30 @@ export function checkGroupHealth(cwd: string, opts: {
   const now = opts.now ?? (() => Date.now());
   const alive = opts.pidAlive ?? pidAlive; // Review C11: echter Prozess-Check
   const binding = readGroupBinding(cwd, space);
-  if (!binding) return { ok: false, status: "no-group", detail: "keine bestätigte Gruppen-Bindung" };
+  if (!binding) return { ok: false, status: "no-group", detail: "no confirmed group binding" };
   const chatId = binding.chatId;
-  // 1) Registry-Claim: genau dieser Workspace, nicht deaktiviert/ambivalent.
+  // 1) Registry claim: exactly this workspace, not disabled/ambiguous.
   const claim = readRegistry(dir).chats?.[chatId];
   if (!claim || claim.ambiguous || claim.disabled) {
-    return { ok: false, status: "binding-invalid", chatId, detail: claim?.ambiguous ? "Chat-Konflikt mit anderem Workspace" : claim?.disabled ? "Chat-Claim deaktiviert" : "kein Registry-Claim für den Chat" };
+    return { ok: false, status: "binding-invalid", chatId, detail: claim?.ambiguous ? "chat conflict with another workspace" : claim?.disabled ? "chat claim disabled" : "no registry claim for the chat" };
   }
-  if (claim.space !== space) return { ok: false, status: "binding-invalid", chatId, detail: "Claim gehört anderem Workspace" };
+  if (claim.space !== space) return { ok: false, status: "binding-invalid", chatId, detail: "claim belongs to another workspace" };
   // 2) Router lebendig?
   const state = readRouterState(dir);
   const lastPoll = Date.parse(String(state?.lastPollAt ?? ""));
   const fresh = !!state && Number.isFinite(lastPoll) && now() - lastPoll <= (opts.routerFreshMs ?? ROUTER_STATE_FRESH_MS);
-  // Review C11: ein blocked/failure-Zustand ist immer unhealthy — auch wenn der
-  // Prozess sichtbar lebt (z.B. Offset-Migration fehlt, getUpdates-Fehler).
+  // A blocked/failure state is always unhealthy — even when the process is
+  // visibly alive (e.g. missing offset migration, getUpdates errors).
   if (!state || state.blocked || state.lastError) {
-    return { ok: false, status: state?.blocked ? "router-blocked" : "router-dead", chatId, detail: String(state?.lastError ?? state?.blocked ?? "kein Router-State") };
+    return { ok: false, status: state?.blocked ? "router-blocked" : "router-dead", chatId, detail: String(state?.lastError ?? state?.blocked ?? "no router state") };
   }
   if (!fresh || !alive(Number(state.pid ?? 0))) {
-    return { ok: false, status: "router-dead", chatId, detail: "kein frischer Router-State" };
+    return { ok: false, status: "router-dead", chatId, detail: "no fresh router state" };
   }
-  // 3) Bot-Rechte (nur wenn ein my_chat_member-Signal vorliegt).
+  // 3) Bot membership (only when a my_chat_member signal exists).
   const health = readChatHealth(chatId, dir);
   if (health && health.memberOk === false) {
-    return { ok: false, status: "bot-not-member", chatId, detail: health.note ?? "Bot ist kein Mitglied mehr in der Gruppe" };
+    return { ok: false, status: "bot-not-member", chatId, detail: health.note ?? "the bot is no longer a member of the group" };
   }
-  return { ok: true, status: "confirmed-healthy", chatId, detail: `Gruppe ${chatId}` };
+  return { ok: true, status: "confirmed-healthy", chatId, detail: `group ${chatId}` };
 }

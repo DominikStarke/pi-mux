@@ -1,19 +1,18 @@
 /**
- * pi-mux telegram — Auto-Pairing als aufklappbare Chat-Nachricht (ersetzt das
- * truncated Widget: pi-1.10 schneidet Widget-Arrays bei 10 Zeilen ab; Chat-
- * Messages/Renderer werden NICHT gesliced).
+ * pi-mux telegram — auto pairing as an expandable chat message (replaces the
+ * truncated widget: pi 1.10 cuts widget arrays at 10 lines; chat messages and
+ * renderers are NOT sliced).
  *
- * Trennung:
- *  - Modell-Content: kurzer Hinweis OHNE Token/QR (details gehen nicht in den
- *    LLM-Kontext, content schon).
- *  - details/UI: Link, Ablaufzeit, volle QR-Zeilen, Token (Dedup-Schlüssel).
- *  - triggerTurn:false — die Nachricht startet KEINEN Turn.
+ * Separation:
+ *  - model content: a short hint WITHOUT token/QR (details never reach the LLM
+ *    context, content does).
+ *  - details/UI: link, expiry, full QR lines, token (dedup key).
+ *  - triggerTurn:false — the message starts NO turn.
  *
- * Dedup pro pi-Session über sessionManager-Einträge: /reload (gleiche Session)
- * findet den Eintrag mit demselben Token → keine Duplikate; /new (neue Session)
- * zeigt einen vorhandenen gültigen Token erneut an. Pending/confirmed erzeugen
- * KEINE Nachricht (kein doppeltes QR); die manuelle Tool-Anzeige bleibt
- * unverändert.
+ * Dedup per pi session via sessionManager entries: /reload (same session) finds
+ * the entry with the same token → no duplicates; /new (new session) shows an
+ * existing valid token again. Pending/confirmed produce NO message (no second
+ * QR); the manual tool output stays unchanged.
  */
 import type { WidgetState } from "./autopair.ts";
 
@@ -28,7 +27,7 @@ export type PairingChatDetails = {
   isTokenOnly?: boolean;
 };
 
-/** Kurzer Modell-Content: kein Token, kein QR. */
+/** Short model content: no token, no QR. */
 export function pairingChatContent(): string {
   return "Telegram pairing ready — open this chat message for link/QR (expires soon; confirm with telegram_pairing_confirm).";
 }
@@ -38,8 +37,8 @@ function extractToken(link: string): string | undefined {
   return m ? m[1] : undefined;
 }
 
-/** Nachricht aus dem Auto-Pairing-Zustand bauen; null = keine Anzeige
- *  (pending/confirmed/hidden → kein doppeltes QR). */
+/** Build the message from the auto-pairing state; null = show nothing
+ *  (pending/confirmed/hidden → no second QR). */
 export function buildPairingChatMessage(state: WidgetState): {
   customType: string;
   content: string;
@@ -65,11 +64,11 @@ export function buildPairingChatMessage(state: WidgetState): {
   return null;
 }
 
-/** Render-Daten für den Renderer (pure, testbar): collapsed = Link + aufgelöster
- *  Tastaturhinweis (Pi nutzt globale app.tools.expand, Default Ctrl+O — kein
- *  Klick/Enter), expanded = volle QR-Zeilen (KEIN 10-Zeilen-Limit im Chat).
- *  expandHint wird vom Aufrufer via opts.keyHint("app.tools.expand", …) aufgelöst
- *  (respektiert User-Keybindings); Default für Tests/Fallback. */
+/** Render data for the renderer (pure, testable): collapsed = link + resolved
+ *  key hint (pi uses the global app.tools.expand, default Ctrl+O — no
+ *  click/enter), expanded = full QR lines (NO 10-line limit in chat).
+ *  expandHint is resolved by the caller via opts.keyHint("app.tools.expand", …)
+ *  (respects the user's keybinding); default for tests/fallback. */
 export function pairingChatRenderData(message: any, expanded?: boolean, expandHint = "Ctrl+O to show QR/link"): { headline: string; lines: string[] } {
   const d = (message?.details ?? {}) as PairingChatDetails;
   if (!expanded) {
@@ -81,22 +80,22 @@ export function pairingChatRenderData(message: any, expanded?: boolean, expandHi
   }
   const lines: string[] = [];
   if (d.isTokenOnly) {
-    lines.push(`Token: ${d.token ?? "?"}`, `gültig bis ${new Date(d.expiresAt ?? 0).toISOString()}`);
-    lines.push("getMe nicht erreichbar — Link manuell bauen: https://t.me/<bot-username>?start=<token>");
+    lines.push(`Token: ${d.token ?? "?"}`, `valid until ${new Date(d.expiresAt ?? 0).toISOString()}`);
+    lines.push("getMe unreachable — build the link manually: https://t.me/<bot-username>?start=<token>");
     return { headline: "✉ Telegram pairing", lines };
   }
   if (d.link) lines.push(`Link: ${d.link}`);
-  if (d.expiresAt) lines.push(`gültig bis ${new Date(d.expiresAt).toISOString()}`);
+  if (d.expiresAt) lines.push(`valid until ${new Date(d.expiresAt).toISOString()}`);
   if (d.qr) lines.push(...d.qr.split("\n").filter(Boolean));
-  else lines.push(`QR nicht verfügbar (${d.qrError ?? "qrencode fehlt"}) — bitte den Textlink verwenden.`);
-  lines.push("Chat öffnen/scannen, dann telegram_pairing_confirm(<chat_id>) ausführen.");
+  else lines.push(`QR unavailable (${d.qrError ?? "qrencode missing"}) — please use the text link.`);
+  lines.push("Open/scan the chat, then run telegram_pairing_confirm(<chat_id>).");
   return { headline: "✉ Telegram pairing", lines };
 }
 
-// ─── Workspace-Gruppen: Start-Group-Onboarding als Chat-Nachricht ─────────────
-// Selbes Muster wie das private Auto-Pairing: Modell-Content ist tokenfrei,
-// Link/QR/Token liegen in `details` (gehen nicht in den LLM-Kontext),
-// triggerTurn:false. confirmed/hidden ⇒ keine Nachricht (kein doppeltes QR).
+// ─── Workspace groups: start-group onboarding as a chat message ───────────────
+// Same pattern as the private auto pairing: token-free model content, link/QR/
+// token live in `details` (never in the LLM context), triggerTurn:false.
+// confirmed/hidden ⇒ no message (no second QR).
 
 import type { GroupOnboardingState } from "./group.ts";
 
@@ -120,11 +119,11 @@ export type GroupChatMessage = {
   details: GroupChatDetails;
 };
 
-/** Kurzer Modell-Content — weder Token noch QR. */
+/** Short model content — neither token nor QR. */
 export function groupChatContent(): string {
   return "Telegram group onboarding ready — open this chat message for link/QR (short-lived; confirm with telegram_group_confirm).";
 }
-/** Pending: die Gruppe hat schon vorgeschlagen — hier wird nur bestätigt. */
+/** Pending: the group already proposed — only confirmation is left. */
 export function groupPendingContent(): string {
   return "Telegram group proposal received — the group opened the start link; confirm with telegram_group_confirm.";
 }
@@ -134,7 +133,7 @@ function extractStartToken(link: string): string | undefined {
   return m ? m[1] : undefined;
 }
 
-/** Nachricht aus dem Onboarding-Zustand; null = keine Anzeige. */
+/** Build the message from the onboarding state; null = show nothing. */
 export function buildGroupChatMessage(state: GroupOnboardingState): GroupChatMessage | null {
   if (state.kind === "link" && state.link) {
     return {
@@ -163,7 +162,7 @@ export function buildGroupChatMessage(state: GroupOnboardingState): GroupChatMes
   return null; // confirmed/hidden
 }
 
-/** Render-Daten (pure): collapsed = Link + Expand-Hinweis, expanded = QR + Schritte. */
+/** Render data (pure): collapsed = link + expand hint, expanded = QR + steps. */
 export function groupChatRenderData(message: any, expanded?: boolean, expandHint = "Ctrl+O to show QR/link"): { headline: string; lines: string[] } {
   const d = (message?.details ?? {}) as GroupChatDetails;
   const headline = "✉ Telegram group";
@@ -171,7 +170,7 @@ export function groupChatRenderData(message: any, expanded?: boolean, expandHint
     return {
       headline,
       lines: expanded
-        ? ["Warte auf Bestätigung — die Gruppe hat den Start-Link geöffnet.", d.chatId ? `Bestätigen mit: telegram_group_confirm("${d.chatId}")` : "Bestätigen mit telegram_group_confirm."].filter(Boolean)
+        ? ["Waiting for confirmation — the group opened the start link.", d.chatId ? `Confirm with: telegram_group_confirm("${d.chatId}")` : "Confirm with telegram_group_confirm."].filter(Boolean)
         : [expandHint],
     };
   }
@@ -184,17 +183,17 @@ export function groupChatRenderData(message: any, expanded?: boolean, expandHint
   }
   const lines: string[] = [];
   if (d.isTokenOnly) {
-    lines.push(`Token: ${d.token ?? "?"}`, `gültig bis ${new Date(d.expiresAt ?? 0).toISOString()}`);
-    lines.push("getMe nicht erreichbar — Link manuell bauen: https://t.me/<bot-username>?startgroup=<token>&admin=invite_users+delete_messages");
+    lines.push(`Token: ${d.token ?? "?"}`, `valid until ${new Date(d.expiresAt ?? 0).toISOString()}`);
+    lines.push("getMe unreachable — build the link manually: https://t.me/<bot-username>?startgroup=<token>&admin=invite_users+delete_messages");
     return { headline, lines };
   }
   if (d.link) lines.push(`Link: ${d.link}`);
-  if (d.expiresAt) lines.push(`gültig bis ${new Date(d.expiresAt).toISOString()}`);
+  if (d.expiresAt) lines.push(`valid until ${new Date(d.expiresAt).toISOString()}`);
   if (d.qr) lines.push(...d.qr.split("\n").filter(Boolean));
-  else lines.push(`QR nicht verfügbar (${d.qrError ?? "qrencode fehlt"}) — bitte den Textlink verwenden.`);
-  lines.push("1) Link öffnen / QR scannen");
-  lines.push("2) die vorhandene private Gruppe auswählen");
-  lines.push("3) den Bot in dieser Gruppe als Mitglied hinzufügen (Admin-Rechte nicht nötig)");
-  lines.push("4) danach telegram_group_confirm(<chat_id>) ausführen");
+  else lines.push(`QR unavailable (${d.qrError ?? "qrencode missing"}) — please use the text link.`);
+  lines.push("1) Open the link / scan the QR");
+  lines.push("2) Pick the existing private group");
+  lines.push("3) Add the bot to that group as a member (admin rights not needed)");
+  lines.push("4) Then run telegram_group_confirm(<chat_id>)");
   return { headline, lines };
 }

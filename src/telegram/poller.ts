@@ -1,27 +1,28 @@
 /**
- * pi-mux telegram poller — POLL-CORE: ein getUpdates-Durchlauf
- * (pollTelegramUpdates), offset-Semantik und Ingress-POST. bewusst klein;
+ * pi-mux telegram poller — POLL CORE: one getUpdates pass
+ * (pollTelegramUpdates), offset semantics and the ingress POST. deliberately
+ * small;
  * Ownership/Locks/Standalone-start liegen in runtime.ts (importiert diesen Core).
  *
  * Laufzeit-Semantik:
- *  - Offset = „nächster zu liefernder update_id“ (nach Verarbeitung uid+1);
+ *  - offset = "next update_id to deliver" (uid+1 after processing);
  *    Dedup-Guard: update_id < nextOffset ⇒ skip. getUpdates?offset=nextOffset.
- *  - Pairing: Token wird ERST nach erfolgreichem Ingress consumiert (Retry-sicher).
+ *  - pairing: the token is consumed only AFTER a successful ingress (retry-safe).
  *
- * Lauffähig direkt (nur Core, ohne runtime): `node src/telegram/poller.ts`
- * startet ohne Main-Schleife — für den Dauerbetrieb runtime.ts verwenden.
+ * Runnable directly (core only, without runtime): `node src/telegram/poller.ts`
+ * starts without a main loop — use runtime.ts for continuous operation.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-// Vorhandene Funktionen importieren (keine Mirrors — sonst Divergenz bei
-// symlinks/realpath). Nur Import, keine Dateiänderung.
+// Import existing functions (no mirrors — otherwise symlinks/realpath diverge).
+// Import only, no file changes.
 import { computeSpaceId } from "../message/session.ts";
 import {
   redactSecret, isChatAllowed,
   recordReply, peekPairing, consumePairing, markPairingProposed, inboundFrameText,
 } from "./shared.ts";
 
-// ─── Offset („nächster zu liefernder update_id") ─────────────────────────────
+// ─── Offset ("next update_id to deliver") ────────────────────────────────────
 
 function offsetFile(cwd: string): string {
   return path.join(cwd, ".mux", "telegram-offset.json");
@@ -44,9 +45,9 @@ function writeNextOffset(cwd: string, nextOffset: number): void {
 
 export type PollResult = {
   ok: boolean;
-  processed: number;   // verarbeitete Updates (Delivery oder bewusste Policy-Skips)
-  delivered: number;   // Frames ans Ingress übergeben
-  skipped: number;     // Dedup/ungültig/nicht erlaubt
+  processed: number;   // processed updates (delivery or deliberate policy skips)
+  delivered: number;   // frames handed to ingress
+  skipped: number;     // dedup/invalid/not allowed
   error?: string;      // Token-redigiert
   nextOffset: number;  // persistierter Stand NACH diesem Durchlauf
 };
@@ -54,13 +55,13 @@ export type PollResult = {
 /**
  * Ein getUpdates-Durchlauf. Reihenfolge pro Update:
  *  1. Dedup: update_id < nextOffset → skip (Monotonie).
- *  2. Pairing-Ausnahme (ENG, vor der Allowlist): /start <token> aus unbekanntem
- *     Chat + gültiges Entry → Proposal-Frame; Token wird ERST nach erfolgreichem
- *     Ingress consumiert (bei Failure bleibt er für den Retry offen).
- *  3. Allowlist: nur explizit konfigurierte Chats (nie „zuletzt aktiv").
+ *  2. Pairing exception (NARROW, before the allowlist): /start <token> from an
+ *     unknown chat + a valid entry → proposal frame; the token is consumed only
+ *     AFTER a successful ingress (on failure it stays open for the retry).
+ *  3. Allowlist: only explicitly configured chats (never "most recent").
  *  4. recordReply (chat_id+message_id) + Frame {id: tg-<update_id>, …} ans
- *     Ingress. nextOffset (= uid+1) wird nur nach erfolgreichem Ingress/policy-Skip
- *     persistiert — bei Ingress-Failure bleibt der Stand stehen (Redelivery).
+ *     ingress. nextOffset (= uid+1) is persisted only after a successful
+ *     ingress/policy skip — on ingress failure it stays put (redelivery).
  */
 export async function pollTelegramUpdates(opts: {
   cwd: string;
@@ -108,40 +109,40 @@ export async function pollTelegramUpdates(opts: {
     const chatId = m?.chat?.id != null ? String(m.chat.id) : null;
     if (!kind || !chatId || !m) {
       res.skipped++;
-      nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset; // bewusst: nicht erneut fragen
+      nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset; // deliberate: do not ask again
       continue;
     }
 
     const text = String(m.text ?? m.caption ?? "");
 
-    // Pairing-Ausnahme VOR der Allowlist: ein formal gültiger /start mit
-    // peekPairing-gültigem Token wird für JEDEN Chat als Pairing behandelt —
-    // auch wenn der Chat schon allowlistet ist. Bestätigung bleibt Pflicht
-    // (confirmPairing/Workspace-Bindung): confirmed Chats werden nicht still
-    // umgepairt; Proposal läuft über den selben Ingress-Pfad.
+    // Pairing exception BEFORE the allowlist: a formally valid /start with a
+    // peekPairing-valid token is treated as pairing for EVERY chat — even when
+    // the chat is already allowlisted. Confirmation stays mandatory
+    // (confirmPairing/workspace binding): confirmed chats are not silently
+    // re-paired; the proposal uses the same ingress path.
     const sm = /^\/start(?:@\w+)?\s+(\S+)/.exec(text);
     if (sm && peekPairing(opts.cwd, sm[1])) {
       const proposal =
-        `[Telegram pairing] Chat ${chatId} möchte pairen (Bot wurde mit /start <token> geöffnet). ` +
-        `Mit telegram_pairing_confirm("${chatId}") bestätigen — bis dahin bleibt der Chat unverändert.`;
+        `[Telegram pairing] Chat ${chatId} wants to pair (the bot was opened with /start <token>). ` +
+        `Confirm with telegram_pairing_confirm("${chatId}") — until then the chat stays unchanged.`;
       const ok = await postIngress(f, serverUrl, {
         id: `tg-${uid}`, space, to: routeTo, text: proposal,
         telegram: { chat_id: chatId, message_id: m.message_id ?? null, is_channel_post: kind.includes("channel") },
       });
       if (!ok) {
-        // Token bleibt OFFEN (nicht consumiert) → nächster Durchlauf probiert erneut.
+        // The token stays OPEN (not consumed) → the next pass tries again.
         res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed (pairing)");
         return res;
       }
       consumePairing(opts.cwd, sm[1]); // erst NACH erfolgreichem Ingress
-      markPairingProposed(opts.cwd, chatId); // pending-Eintrag für confirmPairing
+      markPairingProposed(opts.cwd, chatId); // pending entry for confirmPairing
       nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset;
       res.processed++; res.delivered++;
       continue;
     }
 
     if (!isChatAllowed(opts.cwd, chatId)) {
-      // unbekannter Chat ohne gültiges Token → verwerfen (Policy wie bisher).
+      // unknown chat without a valid token → drop (policy as before).
       res.skipped++;
       nextOffset = uid + 1; writeNextOffset(opts.cwd, nextOffset); res.nextOffset = nextOffset;
       continue;
@@ -156,7 +157,7 @@ export async function pollTelegramUpdates(opts: {
     const sender = m.from
       ? { id: m.from.id, name: String(m.from.username || m.from.first_name || m.from.id) }
       : null;
-    recordReply(opts.cwd, chatId, m.message_id); // chat-scope Mapping (geteilt mit Tool)
+    recordReply(opts.cwd, chatId, m.message_id); // chat-scoped mapping (shared with the tool)
 
     const ok = await postIngress(f, serverUrl, {
       id: `tg-${uid}`, space, to: routeTo,
@@ -168,7 +169,7 @@ export async function pollTelegramUpdates(opts: {
       },
     });
     if (!ok) {
-      // Offset bleibt beim letzten Erfolg → Redelivery mit derselben id (Client-Dedup).
+      // The offset stays at the last success → redelivery with the same id (client dedup).
       res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed");
       return res;
     }

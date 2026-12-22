@@ -102,7 +102,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("POLLER: nextOffset = uid+1 persistiert (7)", run1.nextOffset === 7 && JSON.parse(fs.readFileSync(path.join(cwd, ".mux/telegram-offset.json"), "utf8")).offset === 7);
   check("POLLER: ingress-id deterministisch tg-<update_id>", ingressBodies[0]?.id === "tg-5" && ingressBodies[1]?.id === "tg-6");
   check("POLLER: channel_flag im Frame", ingressBodies[0]?.telegram?.is_channel_post === false && ingressBodies[1]?.telegram?.is_channel_post === true);
-  check("POLLER: inbound-text trägt Kontext (chat/message/sender)", /\[Telegram\] chat 111 · message 10 · von dom/.test(ingressBodies[0]?.text ?? "") && /Channel-Post/.test(ingressBodies[1]?.text ?? ""));
+  check("POLLER: inbound text carries context (chat/message/sender)", /\[Telegram\] chat 111 · message 10 · from dom/.test(ingressBodies[0]?.text ?? "") && /channel post/.test(ingressBodies[1]?.text ?? ""));
   check("POLLER: replies-Mapping geschrieben (chat-scope)", resolveReply(cwd, "111", "10") === "111");
 
   // Run 2: dieselben Updates erneut geliefert → alles Dedup, kein erneuter Versand.
@@ -253,8 +253,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 1) Lebender LEGACY-Holder (alter Workspace-Poller) → Router startet NICHT.
   fs.writeFileSync(glob("TESTTOKEN"), JSON.stringify({ pid: 54321, ts: Date.now(), cwd: "/other/workspace", role: "poller" }));
   const legacyRes = ensurePoller(cwd, { lockDir, pidAlive: (p) => p === 54321 });
-  check("ENSURE: frischer Legacy-Poller → Verweigerung mit Migrationsdiagnose",
-    legacyRes.ok === false && /Legacy/.test(legacyRes.error ?? "") && /neu starten/.test(legacyRes.error ?? ""), legacyRes.error);
+  check("ENSURE: live legacy poller → refusal with migration diagnosis",
+    legacyRes.ok === false && /legacy workspace poller/i.test(legacyRes.error ?? "") && /restart the pi sessions/i.test(legacyRes.error ?? ""), legacyRes.error);
   check("ENSURE: Legacy-Verweigerung legt keinen Router-Spawn an", !fs.existsSync(path.join(cwd, ".mux", "telegram-poller.lock")));
 
   // 2) Alter (Pid toter) Legacy-Holder → Router startet und meldt die M1-Quelle.
@@ -338,9 +338,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // C10: Registry-Fehler ⇒ kein Router-Start.
   const cwd2 = mkCwd();
   const res = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG", pidAlive: () => false, registerImpl: () => false, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
-  check("REG-ERR: Registrierungsfehler → kein Start, klare Meldung", res.ok === false && /Registry-Registrierung/.test(res.error ?? ""), res.error);
+  check("REG-ERR: registration failure → no start, clear message", res.ok === false && /Registry registration failed/.test(res.error ?? ""), res.error);
   const res2 = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG2", pidAlive: () => false, claimSyncImpl: () => { throw new Error("claims kaputt"); }, spawnImpl: () => { throw new Error("x"); } });
-  check("REG-ERR: Claim-Spiegelungsfehler (Exception) → kein Start", res2.ok === false && /Claim-Spiegelung/.test(res2.error ?? ""));
+  check("REG-ERR: claim mirroring error (exception) → no start", res2.ok === false && /Claim mirroring failed/.test(res2.error ?? ""));
   const res3 = ensurePoller(mkCwd(), { lockDir, token: "TOKEN-REG3", pidAlive: () => false, claimSyncImpl: () => ({ error: "group claim failed for -700" }), spawnImpl: () => { throw new Error("x"); } });
   check("REG-ERR: Claim-Spiegelung liefert Fehler als WERT → kein Start", res3.ok === false && /group claim failed/.test(res3.error ?? ""), res3.error);
 
@@ -416,8 +416,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const g2 = path.join(lockDir, `${tokenHash("MODE-ROUTER")}.lock`);
   fs.writeFileSync(g2, JSON.stringify({ pid: 54322, ts: Date.now(), cwd: "/other/ws", role: "router", mode: "router" }));
   const r3 = ensurePoller(mkCwd(), { lockDir, token: "MODE-ROUTER", pidAlive: (p) => p === 54322, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
-  check("MODE: lebender Router blockiert den Legacy-Poller (umgekehrte Richtung)",
-    r3.ok === false && /Router/.test(r3.error ?? ""), r3.error ?? "");
+  check("MODE: live router blocks the legacy poller (opposite direction)",
+    r3.ok === false && /shared router is already running/i.test(r3.error ?? ""), r3.error ?? "");
 
   // Same-mode (router) + gleicher Workspace ⇒ already (kein zweiter Consumer).
   fs.writeFileSync(g2, JSON.stringify({ pid: 54322, ts: Date.now(), cwd: path.resolve(cwd), role: "router", mode: "router" }));
@@ -537,7 +537,7 @@ import * as registryMod from "../src/telegram/registry.ts";
     const w = sse("worker", "bbbbbbbb-0000-0000-0000-000000000002", "orchestrator");
     for (let i = 0; i < 20; i++) { const s = await (await fetch(`${url}/sessions`)).json(); if (s.sessions.some((x) => x.name === "worker")) break; await sleep(100); }
     resp = await post({ ...base, id: "tg-2", to: "worker" });
-    check("INGRESS: Family-Filter blockt Ziel mit parent → 403", resp.status === 403 && /Family-Filter/.test(resp.data?.error ?? ""));
+    check("INGRESS: family filter blocks a target with parent → 403", resp.status === 403 && /Family filter blocks/.test(resp.data?.error ?? ""));
 
     // 3) Ambiguity: Präfix trifft zwei Ziele → 409.
     const x1 = sse("xa", "cccccccc-0000-0000-0000-000000000003");

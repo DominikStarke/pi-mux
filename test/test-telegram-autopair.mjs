@@ -145,7 +145,7 @@ const botUser = async () => "mybot";
   // Poller-Opt-out → Auto skipped.
   const c = mk();
   const resC = await runTelegramSessionSteps(c.cwd, baseOpts(c.cwd, { calls: c.calls, pollerImpl: () => ({ ok: false, skipped: true }) }));
-  check("COND: poller nicht aktiv → auto skipped", resC.autoPair?.skipped === "poller-nicht-aktiv");
+  check("COND: poller nicht aktiv → auto skipped", resC.autoPair?.skipped === "poller-inactive");
 
   // Opt-out TELEGRAM_AUTO_PAIR=0.
   const d = mk();
@@ -155,12 +155,12 @@ const botUser = async () => "mybot";
   // Falscher Agent.
   const e = mk();
   const resE = await runTelegramSessionSteps(e.cwd, baseOpts(e.cwd, { calls: e.calls, agentName: "worker" }));
-  check("COND: falscher Agent → skipped", resE.autoPair?.skipped === "falscher-agent");
+  check("COND: falscher Agent → skipped", resE.autoPair?.skipped === "wrong-agent");
 
   // Parent-deklariert.
   const f = mk();
   const resF = await runTelegramSessionSteps(f.cwd, baseOpts(f.cwd, { calls: f.calls, hasParent: true }));
-  check("COND: parent-deklariert → skipped", resF.autoPair?.skipped === "parent-deklariert");
+  check("COND: parent-deklariert → skipped", resF.autoPair?.skipped === "parent-declared");
 
   // Bereits bestätigter Workspace-Chat → State confirmed, KEINE Chat-Nachricht.
   const g = mkCwd();
@@ -208,19 +208,19 @@ const botUser = async () => "mybot";
 
   // Gates gelten auch für die Gruppe.
   const c = mkCwd();
-  check("GRP: poller inaktiv → group skipped", (await runTelegramSessionSteps(c, base(c, { pollerImpl: () => ({ ok: false, skipped: true }) }))).group?.skipped === "poller-nicht-aktiv");
-  check("GRP: falscher Agent → group skipped", (await runTelegramSessionSteps(mkCwd(), base(mkCwd(), { agentName: "worker" }))).group?.skipped === "falscher-agent");
+  check("GRP: poller inaktiv → group skipped", (await runTelegramSessionSteps(c, base(c, { pollerImpl: () => ({ ok: false, skipped: true }) }))).group?.skipped === "poller-inactive");
+  check("GRP: falscher Agent → group skipped", (await runTelegramSessionSteps(mkCwd(), base(mkCwd(), { agentName: "worker" }))).group?.skipped === "wrong-agent");
 
   // Renderer-Daten: collapsed ohne QR, expanded mit Schritthinweis.
   const collapsed = groupChatRenderData(msgA, false, "F2 to show QR/link");
   check("GRP-RENDER: collapsed = Link + Expand-Hinweis (kein QR)", collapsed.lines.length === 2 && /startgroup=/.test(collapsed.lines[0]) && collapsed.lines[1] === "F2 to show QR/link" && !collapsed.lines.some((l) => l.includes("█")));
   const expanded = groupChatRenderData(msgA, true);
-  check("GRP-RENDER: expanded nennt Admin-Invite + Confirm-Schritt", expanded.lines.some((l) => /Admin/.test(l)) && expanded.lines.some((l) => /telegram_group_confirm/.test(l)));
+  check("GRP-RENDER: expanded nennt Mitgliedschaft + Confirm-Schritt", expanded.lines.some((l) => /as a member/.test(l)) && expanded.lines.some((l) => /telegram_group_confirm/.test(l)));
   const pendingMsg = buildGroupChatMessage({ kind: "pending", chatId: "-700" });
   check("GRP: pending → eigener Hinweis (nicht 'ready for link/QR')", pendingMsg?.details.pending === true && pendingMsg.details.link === undefined && /proposal received/.test(pendingMsg.content) && !/onboarding ready/.test(pendingMsg.content));
   const order = groupChatRenderData(msgA, true).lines.join(" | ");
   check("GRP: expanded nennt die Reihenfolge (Link/QR → Gruppe wählen → Bot als Mitglied → confirm)",
-    /Link öffnen/.test(order) && order.indexOf("auswählen") < order.indexOf("als Mitglied hinzufügen") && order.indexOf("als Mitglied hinzufügen") < order.indexOf("telegram_group_confirm"), order);
+    /Open the link/.test(order) && order.indexOf("Pick the existing") < order.indexOf("as a member") && order.indexOf("as a member") < order.indexOf("telegram_group_confirm"), order);
   check("GRP: confirmed/hidden → keine Nachricht", buildGroupChatMessage({ kind: "confirmed", chatId: "-1" }) === null && buildGroupChatMessage({ kind: "hidden" }) === null);
   const tokenOnly = buildGroupChatMessage({ kind: "token-only", token: "abcd", expiresAt: 1 });
   check("GRP: token-only → Token in details", tokenOnly?.details.isTokenOnly === true && !/abcd/.test(tokenOnly.content));
@@ -283,7 +283,7 @@ const botUser = async () => "mybot";
   const msg3 = buildPairingChatMessage(res3.autoPair.state);
   check("CHAT: QR-Fehler → qrError in details, Textlink bleibt",
     /ENOENT/.test(msg3?.details?.qrError ?? "") && /https:\/\/t\.me\/mybot/.test(msg3?.details?.link ?? "")
-    && pairingChatRenderData(msg3, true).lines.some((l) => /QR nicht verfügbar \(ENOENT\)/.test(l)));
+    && pairingChatRenderData(msg3, true).lines.some((l) => /QR unavailable \(ENOENT\)/.test(l)));
 
   // getMe-Fehler → token-only; Render nennt manuellen Link, kein mybot-Link.
   const cwd4 = mkCwd();
@@ -294,8 +294,8 @@ const botUser = async () => "mybot";
     getUsername: async () => null,
   });
   const msg4 = buildPairingChatMessage(res4.autoPair.state);
-  check("CHAT: getMe-Fehler → token-only-Nachricht mit manuellem Link-Hinweis",
-    msg4?.details?.isTokenOnly === true && pairingChatRenderData(msg4, true).lines.some((l) => /manuell bauen/.test(l))
+  check("CHAT: getMe error → token-only message with a manual link hint",
+    msg4?.details?.isTokenOnly === true && pairingChatRenderData(msg4, true).lines.some((l) => /build the link manually/.test(l))
     && !pairingChatRenderData(msg4, true).lines.some((l) => /t\.me\/mybot/.test(l)));
   setQrRun();
 

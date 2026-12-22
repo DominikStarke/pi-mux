@@ -1,9 +1,9 @@
 /**
- * pi-mux telegram — Lock-Primitiv für Poller-Ownership (ein Poller pro
- * Workspace/Token). Acquisition ist ATOMISCH (O_EXCL-Create) — zwei konkurrierende
- * Starter können denselben Lock nicht beide gewinnen; Refresh ist nur für den
- * Owner erlaubt (read-then-atomic-write) und der Owner prüft vor JEDEM Refresh,
- * ob er ihn noch hält (fremder Holder ⇒ exits).
+ * pi-mux telegram — lock primitive for poller ownership (one poller per
+ * workspace/token). Acquisition is ATOMIC (O_EXCL create) — two competing
+ * starters cannot both win the same lock; refresh is only allowed for the owner
+ * (read-then-atomic-write) and the owner checks before EVERY refresh whether it
+ * still holds it (foreign holder ⇒ exits).
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -22,8 +22,8 @@ export function readLock(file: string): LockData | null {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
 }
 
-/** Stale = Pid tot ODER (Pid tot nicht nachweisbar und ts zu alt) — pragmatisch:
- *  Pid tot ⇒ stale; lebender Pid ⇒ frisch (ts dient nur als Diagnose). */
+/** Stale = pid dead OR (pid death not provable and ts too old) — pragmatic:
+ *  pid dead ⇒ stale; live pid ⇒ fresh (ts is diagnostics only). */
 export function isStale(lock: LockData | null, alive: (p: number) => boolean = pidAlive): boolean {
   if (!lock || !lock.pid) return true;
   return !alive(lock.pid);
@@ -33,12 +33,12 @@ export type AcquireResult =
   | { acquired: true }
   | { acquired: false; holder: LockData | null; reason: string };
 
-/** Atomare Acquisition: O_EXCL-Create; Existenz ⇒ Holder prüfen, stale ⇒ einmal
- *  Takeover (unlink+retry). Bei Rate-Konflikt gewinnt der andere Starter. */
+/** Atomic acquisition: O_EXCL create; exists ⇒ check the holder, stale ⇒ one
+ *  takeover (unlink+retry). On a race the other starter wins. */
 export function acquireLock(file: string, data: LockData, alive?: (p: number) => boolean): AcquireResult {
   const isAlive = alive ?? pidAlive;
   const write = () => {
-    const fd = fs.openSync(file, "wx"); // EXKLUSIV — wirft EEXIST bei vorhanden
+    const fd = fs.openSync(file, "wx"); // EXCLUSIVE — throws EEXIST when present
     try { fs.writeSync(fd, JSON.stringify(data)); } finally { fs.closeSync(fd); }
   };
   try {
@@ -63,13 +63,13 @@ export function acquireLock(file: string, data: LockData, alive?: (p: number) =>
   }
 }
 
-/** Owner-Check: hält genau dieser Pid den Lock? */
+/** Owner check: does exactly this pid hold the lock? */
 export function isLockOwner(file: string, pid: number): boolean {
   const l = readLock(file);
   return !!l && l.pid === pid;
 }
 
-/** Lock nur freigeben, wenn dieser Pid der Owner ist (best effort, wirft nie). */
+/** Release the lock only when this pid owns it (best effort, never throws). */
 export function releaseLockIfOwner(file: string, pid: number): boolean {
   try {
     if (isLockOwner(file, pid)) { fs.unlinkSync(file); return true; }
@@ -77,7 +77,7 @@ export function releaseLockIfOwner(file: string, pid: number): boolean {
   } catch { return false; }
 }
 
-/** Refresh NUR als Owner (read-then-atomic-write); false ⇒ Ownership verloren. */
+/** Refresh ONLY as owner (read-then-atomic-write); false ⇒ ownership lost. */
 export function refreshLockIfOwner(file: string, pid: number, data?: Partial<LockData>): boolean {
   const l = readLock(file);
   if (!l || l.pid !== pid) return false;

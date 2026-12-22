@@ -1,14 +1,14 @@
 /**
- * pi-mux telegram — lokale QR-Erzeugung für Pairing-Links (optional).
+ * pi-mux telegram — local QR generation for pairing links (optional).
  *
- * Nutzt das vorhandene `qrencode`-Binary OHNE Shell: der Link (inkl. des
- * geheimen kurzlebigen Pairing-Tokens) geht ausschließlich über STDIN ins
- * Binary — nie in argv, nie über ein Netzwerk/externen Dienst. Fehlt das
- * Binary oder schlägt Erzeugung/Timeout fehl, liefert generatePairingQr
- * {ok:false} — der Aufrufer (Tool) fällt dann auf den Textlink zurück.
+ * Uses the installed `qrencode` binary WITHOUT a shell: the link (including
+ * the secret short-lived pairing token) goes exclusively through STDIN into
+ * the binary — never in argv, never over the network/an external service. If
+ * the binary is missing or generation/timing out fails, generatePairingQr
+ * returns {ok:false} — the caller (tool) then falls back to the text link.
  * Wirft NIE.
  *
- * Runner ist für Tests injizierbar (setQrRun).
+ * The runner is injectable for tests (setQrRun).
  */
 import { spawn } from "node:child_process";
 
@@ -18,7 +18,7 @@ export type QrRun = (
   opts: { input: string; timeoutMs: number; maxBytes: number },
 ) => Promise<{ ok: boolean; output?: string; error?: string }>;
 
-/** Real-Runner: qrencode ohne Shell, Input via stdin, Timeout + Output-Limit. */
+/** Real runner: qrencode without a shell, input via stdin, timeout + output limit. */
 export const defaultQrRun: QrRun = (cmd, args, { input, timeoutMs, maxBytes }) =>
   new Promise((resolve) => {
     let child;
@@ -38,45 +38,45 @@ export const defaultQrRun: QrRun = (cmd, args, { input, timeoutMs, maxBytes }) =
       resolve(r);
     };
     const timer = setTimeout(() => {
-      try { child.kill("SIGKILL"); } catch { /* schon weg */ }
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
       finish({ ok: false, error: `timeout after ${timeoutMs}ms` });
     }, timeoutMs);
     child.on("error", (e) => {
-      try { child.kill("SIGKILL"); } catch { /* schon weg */ }
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
       finish({ ok: false, error: String(e?.message || e) }); // ENOENT = Binary fehlt
     });
     child.stdout?.on("data", (c) => {
       out += c;
       if (Buffer.byteLength(out) > maxBytes) {
-        try { child.kill("SIGKILL"); } catch { /* schon weg */ }
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
         finish({ ok: false, error: "output limit exceeded" });
       }
     });
     child.stderr?.on("data", (c) => { if (err.length < 4096) err += String(c); }); // begrenzt akkumulieren
     child.on("close", (code, signal) => {
-      // Erfolg NUR bei Exitcode 0 und ohne Kill-Signal; Nicht-Null gilt auch
-      // bei vorhandenem Output als Fehler (kurzer Grund).
+      // Success ONLY with exit code 0 and no kill signal; non-zero counts as a
+      // failure even when output exists (short reason).
       if (code === 0 && !signal) {
         finish({ ok: true, output: out, ...(err ? { error: err.slice(0, 200) } : {}) });
       } else {
         finish({ ok: false, error: `qrencode exit code ${code ?? "?"}${signal ? ` signal ${signal}` : ""}` });
       }
     });
-    // Token/Link NUR über stdin — nie in argv.
+    // Token/link ONLY via stdin — never in argv.
     try { child.stdin?.end(input); } catch { /* stdin geschlossen */ }
-    child.stdin?.on?.("error", () => { /* Binary weg — close/Error-Pfad fängt ab */ });
+    child.stdin?.on?.("error", () => { /* binary gone — the close/error path catches it */ });
   });
 
 let runner: QrRun = defaultQrRun;
 
-/** Runner für Tests überschreiben (DI); ohne Arg → Real-Runner. */
+/** Override the runner for tests (DI); without an argument → the real runner. */
 export function setQrRun(r?: QrRun): void {
   runner = r ?? defaultQrRun;
 }
 
 export type QrResult = { ok: boolean; qr?: string; error?: string };
 
-/** QR-Text für `link` erzeugen (qrencode -t utf8). Wirft nie. */
+/** Generate the QR text for `link` (qrencode -t utf8). Never throws. */
 export async function generatePairingQr(
   link: string,
   opts?: { timeoutMs?: number; maxBytes?: number },

@@ -32,9 +32,9 @@ export async function sendTelegramMessage(
 ): Promise<any> {
   try {
     const body: any = { chat_id: chatId, text };
-    // Optional-Feld NUR wenn gesetzt — die Call-Form {chat_id, text} bleibt
-    // identisch (Bestands-Tests prüfen exakt diesen Body). reply_to_message_id
-    // wird als JSON-NUMBER (sicherer Integer) gesendet, nie als String.
+    // Optional field ONLY when set — the call form {chat_id, text} stays
+    // identical (existing tests assert exactly this body). reply_to_message_id
+    // is sent as a JSON NUMBER (safe integer), never as a string.
     if (opts?.reply_to_message_id != null) {
       const n = Number(opts.reply_to_message_id);
       if (Number.isSafeInteger(n)) body.reply_to_message_id = n;
@@ -59,16 +59,15 @@ export async function sendTelegramMessage(
 
 
 /**
- * Review D13: ein Ziel (explizit ODER Default) muss gegen die Registry-Claims
- * passen. Ein Claim eines anderen Workspaces, ein ambivalenter oder ein
- * deaktivierter Chat ⇒ deny — sonst könnte ein Nicht-Owner über die Env
- * weiterhin in den geteilten globalen Chat senden.
+ * A target (explicit OR default) must match the registry claims. A claim of
+ * another workspace, an ambiguous or a disabled chat ⇒ deny — otherwise a
+ * non-owner could keep sending into the shared global chat via the env.
  */
 function claimDenial(cwdDir: string, chatId: string, failClosedOnUnknown = false): string | null {
-  // Offboarding-Sperre ZUERST (vor Owner-/Allowlist-Prüfung): ein disabled-Tombstone
-  // verbietet den Chat auch dann, wenn die Registry gerade geleert ist und der
-  // alte Chat noch in TELEGRAM_CHAT_ID/TELEGRAM_ALLOWED_CHATS steht — für den
-  // Default UND die explizite chat_id gleichermaßen.
+  // Offboarding lock FIRST (before the owner/allowlist check): a disabled
+  // tombstone forbids the chat even when the registry was just cleared and the
+  // old chat is still in TELEGRAM_CHAT_ID/TELEGRAM_ALLOWED_CHATS — for the
+  // default AND the explicit chat_id alike.
   const tomb = disabledChatReason(cwdDir, chatId);
   if (tomb) return `chat ${chatId} is disabled for this workspace (${tomb}) — a deleted binding is NOT the offboarding lock; re-enable only by removing the entry from .mux/telegram-disabled-chats.json`;
   const r = resolveChat(chatId);
@@ -78,26 +77,26 @@ function claimDenial(cwdDir: string, chatId: string, failClosedOnUnknown = false
   }
   if (r.reason === "ambiguous") return `chat ${chatId} is claimed by several workspaces (denied)`;
   if (r.reason === "disabled") return `chat ${chatId} is disabled for this workspace (${r.claim?.disabledReason ?? "superseded"}) — see .mux/telegram-disabled-chats.json`;
-  // Review-Punkt 3: der LEGACY-DEFAULT ist fail-closed, wenn kein Workspace den
-  // Chat geclaimt hat — sonst könnte ein Nicht-Owner via TELEGRAM_CHAT_ID weiter
-  // in den geteilten globalen Chat senden. Explizit allowlistete Chats bleiben
-  //(unverändert) über die Allowlist-Regel unterscheidbar.
+  // The LEGACY DEFAULT is fail-closed when no workspace claims the chat —
+  // otherwise a non-owner could keep sending into the shared global chat via
+  // TELEGRAM_CHAT_ID. Explicitly allowlisted chats stay distinguishable through
+  // the allowlist rule (unchanged).
   if (failClosedOnUnknown) return `chat ${chatId} is not claimed by any workspace (fail-closed default) — bind a group (telegram_group_confirm) or claim the chat explicitly`;
   return null;
 }
 
 /** Generic Telegram-Bot-API-POST (invite-link/getMe): siehe src/telegram/api.ts
- *  (eine Implementierung, geteilt — keine Duplikate). */
+ *  (one implementation, shared — no duplicates). */
 
 export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): void {
   // LIVE read at registration time (not frozen as module constants) — the
   // mux.env loader may have populated them after import. Same lesson as
   // BRAVE_API_KEY in tools/web.ts.
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  if (!token) return; // graceful: ohne Token existieren die Tools nicht
+  if (!token) return; // graceful: without a token the tools do not exist
 
-  // TypeStub-tolerant: Bestands-Tests registrieren mit {Object, String} —
-  // optionale Felder fallen dann auf plain zurück statt zu crashen.
+  // TypeStub tolerant: existing tests register with {Object, String} — optional
+  // fields then fall back to plain instead of crashing.
   const opt = (s: any) => (Type?.Optional ? Type.Optional(s) : s);
   const cwd = () => process.cwd();
 
@@ -115,26 +114,26 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     }),
     async execute(_id, input: any) {
       const text = String(input?.text ?? "");
-      // Chat-Auflösung (Review D13):
-      //  1. Gruppen-Bindung ⇒ strikt Gruppe (kein anderes Ziel, kein Fallback);
-      //  2. sonst explizite chat_id: Claim-Prüfung (fremder Owner/ambivalent/
-      //     deaktiviert ⇒ deny) + Allowlist wie bisher;
-      //  3. sonst TELEGRAM_CHAT_ID (nur ohne Bindung) — ebenfalls Claim-geprüft.
+      // Chat resolution:
+      //  1. group binding ⇒ strictly the group (no other target, no fallback);
+      //  2. otherwise an explicit chat_id: claim check (foreign owner/ambiguous/
+      //     disabled ⇒ deny) + allowlist as before;
+      //  3. otherwise TELEGRAM_CHAT_ID (only without a binding) — also claim-checked.
       let chat: string | null = null;
       const group = readGroupBinding(cwd());
       const explicit = input?.chat_id != null ? String(input.chat_id).trim() : "";
       const replyTo = input?.reply_to_message_id != null ? String(input.reply_to_message_id).trim() : "";
       if (group) {
-        // Auch der Gruppen-Chat selbst muss zum Claim passen: wird er von einem
-        // anderen Workspace geclaimt oder als ambivalent markiert, ist Senden deny
-        // (kein Claim ⇒ die Bindung bleibt massgeblich).
+        // The group chat itself must match the claim too: if another workspace
+        // claims it or it is marked ambiguous, sending is denied (without a claim
+        // the binding stays authoritative).
         const groupDenial = claimDenial(cwd(), group.chatId);
         if (groupDenial) return { content: [{ type: "text", text: `Telegram send failed: ${groupDenial}.` }], details: {} };
         if (explicit && explicit !== group.chatId) {
           return { content: [{ type: "text", text: `Telegram send failed: this workspace is bound to group ${group.chatId} — after a group confirmation only that group is used.` }], details: {} };
         }
-        // Die Gruppen-Bindung macht das Chat-Ziel eindeutig — reply_to ist hier
-        // daher erlaubt (die Chat-Scope-Prüfung unten löst im Gruppenchat auf).
+        // The group binding makes the chat target unambiguous — reply_to is
+        // therefore allowed here (the chat-scoped check below resolves in that chat).
         chat = group.chatId;
       } else if (explicit) {
         const denial = claimDenial(cwd(), explicit);
@@ -148,17 +147,17 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       } else {
         const def = process.env.TELEGRAM_CHAT_ID || null;
         if (def) {
-          // Group-Mode ist Default ⇒ der Legacy-Default muss geclaimt sein.
+          // Group mode is the default ⇒ the legacy default must be claimed.
           const groupMode = String(process.env.TELEGRAM_GROUP_MODE ?? "1") !== "0";
           const denial = claimDenial(cwd(), def, groupMode);
           if (denial) return { content: [{ type: "text", text: `Telegram send failed: ${denial}.` }], details: {} };
         }
-        chat = def; // Legacy-Default — nur ohne Gruppen-Bindung.
+        chat = def; // legacy default — only without a group binding.
       }
       if (!chat) {
         return { content: [{ type: "text", text: "Telegram send failed: no target chat configured (TELEGRAM_CHAT_ID or allowlisted chat_id)." }], details: {} };
       }
-      // reply_to_message_id als sicherer Integer validieren (Telegram erwartet Zahl).
+      // Validate reply_to_message_id as a safe integer (Telegram expects a number).
       let replyNum: number | null = null;
       if (replyTo) {
         replyNum = Number(replyTo);
@@ -175,7 +174,7 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
         return { content: [{ type: "text", text: `Telegram send failed: ${result?.error || "unknown error"}` }], details: {} };
       }
       const sentId = result?.result?.message_id;
-      if (sentId != null) recordReply(cwd(), chat, sentId); // chat-scope Mapping (geteilt mit Poller)
+      if (sentId != null) recordReply(cwd(), chat, sentId); // chat-scoped mapping (shared with the poller)
       return {
         content: [{ type: "text", text: "Telegram message sent." }],
         details: { ok: true, message_id: sentId ?? null, chat_id: chat },
@@ -183,8 +182,8 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     },
   });
 
-  // Invite-Link für einen BESTEHENDEN Chat (Bot muss Admin mit passenden
-  // Rechten sein) — nur auf Zuruf (kein automatisches Erzeugen).
+  // Invite link for an EXISTING chat (the bot must be admin with the right
+  // permissions) — on demand only (no automatic creation).
   pi.registerTool({
     name: "telegram_invite_link",
     label: "Telegram Invite Link",
@@ -234,7 +233,7 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     },
   });
 
-  // Pairing: zufälliges kurzlebiges Token; der Poller macht NUR bei gültigem
+  // Pairing: random short-lived token; the poller only makes the exception for a valid
   // Token die Ausnahme vor der Allowlist (Proposal). Confirm bleibt Pflicht.
   pi.registerTool({
     name: "telegram_pairing_start",
@@ -254,21 +253,21 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
         return {
           content: [{
             type: "text",
-            text: `Pairing token: ${pt} (gültig bis ${new Date(expiresAt).toISOString()}) — getMe nicht erreichbar, Link manuell bauen: https://t.me/<bot-username>?start=${pt}`,
+            text: `Pairing token: ${pt} (valid until ${new Date(expiresAt).toISOString()}) — getMe unreachable, build the link manually: https://t.me/<bot-username>?start=${pt}`,
           }],
           details: { ok: true, expires_at: expiresAt, qr_available: false },
         };
       }
-      // QR ist OPTIONAL: lokales qrencode (stdin, kein Shell/Netzwerk). Fehlt es
-      // oder schlägt es fehl → Textlink + klare Fallback-Notice; wirft nie.
+      // QR is OPTIONAL: local qrencode (stdin, no shell/network). When missing
+      // or failing → text link + a clear fallback notice; never throws.
       const qr = await generatePairingQr(link);
       const qrBlock = qr.ok && qr.qr
-        ? `\n\nQR (derselbe Link — enthält den geheimen Token):\n${qr.qr}`
-        : `\n\nQR nicht verfügbar (${qr.error || "qrencode fehlt/fehlgeschlagen"}) — bitte den Textlink oben verwenden.`;
+        ? `\n\nQR (same link — it contains the secret token):\n${qr.qr}`
+        : `\n\nQR unavailable (${qr.error || "qrencode missing/failed"}) — please use the text link above.`;
       return {
         content: [{
           type: "text",
-          text: `Pairing link (gültig bis ${new Date(expiresAt).toISOString()}): ${link}${qrBlock} — nach dem Bot-Start den Chat mit telegram_pairing_confirm bestätigen.`,
+          text: `Pairing link (valid until ${new Date(expiresAt).toISOString()}): ${link}${qrBlock} — after the bot starts, confirm the chat with telegram_pairing_confirm.`,
         }],
         details: { ok: true, expires_at: expiresAt, qr_available: !!(qr.ok && qr.qr) },
       };
@@ -331,8 +330,9 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       chat_id: Type.String({ description: "The chat id from the pairing proposal" }),
     }),
     async execute(_id, input: any) {
-      // Confirm nur über den Pairing-Flow: pending-Entry muss passen; sonst Ablehnung.
-      // Erfolg schreibt zusätzlich den Workspace-Pairing-Status (space-Bindung).
+      // Confirm only through the pairing flow: the pending entry must match;
+      // otherwise rejection. Success also writes the workspace pairing state
+      // (space binding).
       const r = confirmPairing(cwd(), input?.chat_id, workspaceSpace(cwd()));
       return r.ok
         ? { content: [{ type: "text", text: `Chat ${String(input.chat_id)} allowlisted.` }], details: { ok: true } }
