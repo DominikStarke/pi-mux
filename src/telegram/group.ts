@@ -1,0 +1,306 @@
+/**
+ * pi-mux telegram — Workspace-Gruppen: Onboarding-Token, Bestätigung und
+ * Bindung (Spec docs/spec-telegram-groups.md).
+ *
+ * Flow (vom User genehmigt):
+ *   1. Workspace erzeugt einen kurzlebigen Start-Group-Token
+ *      (`<cwd>/.mux/telegram-startgroup.json`, reuse/pending/lock wie das
+ *      private Auto-Pairing) und zeigt Link + QR als Chat-Nachricht:
+ *      https://t.me/<bot>?startgroup=<token>&admin=invite_users+delete_messages
+ *   2. Der User wählt die (bereits existierende) private Gruppe; Telegram
+ *      liefert daraufhin `/start@<bot> <token>` IM GRUPPENCHAT — niemals
+ *      `/startgroup@<bot>` als Befehl.
+ *   3. Der Router erkennt `/start <token>` über den globalen Token-Hash-Index
+ *      (startTokens) und schlägt dem Owner-Workspace die Gruppe vor.
+ *   4. `telegram_group_confirm(chat_id)` prüft pending + chatId + Space +
+ *      Bot-Adminrechte und schreibt die Gruppen-Bindung
+ *      (`<cwd>/.mux/telegram-group.json`).
+ *   5. Ab dann gilt: nur dieser Chat wird beliefert; die bisherige Legacy-
+ *      Bindung dieses Workspaces (globaler privater Chat) wird AUSDRÜCKLICH
+ *      deaktiviert (Registry-Claim disabled + `legacyDisabled` in der
+ *      Bindung), damit kein Weiterlaufen in den globalen Chat passiert.
+ *
+ * `my_chat_member`-Updates sind bewusst NUR ein Health-Signal (Bot hinzugefügt
+ * / entfernt / Admin entzogen) und niemals eine Bestätigungsquelle.
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { randomBytes } from "node:crypto";
+import { computeSpaceId } from "../message/session.ts";
+import { tgApi } from "./api.ts";
+import { acquireLock, releaseLockIfOwner } from "./lock.ts";
+import { readWorkspacePairing } from "./shared.ts";
+import {
+  claimChat, disableChat, registerStartToken, removeStartToken, telegramGlobalDir, tokenIndexHash,
+} from "./registry.ts";
+
+export const GROUP_START_TTL_MS = 10 * 60 * 1000;
+/** Rechte, die der Deep-Link beim Gruppen-Beitreten anfordert. */
+export const GROUP_START_ADMIN_PARAMS = "invite_users+delete_messages";
+
+export type GroupStartState = {
+  token?: string;
+  expiresAt?: number;
+  consumed?: boolean;
+  pending?: boolean;
+  chatId?: string;
+  confirmed?: boolean;
+};
+
+export type GroupBinding = { space: string; chatId: string; kind: "group"; confirmedAt: string; legacyDisabled?: { chatId: string; disabledAt: string } };
+
+function validId(v: unknown): string | null {
+  const t = String(v ?? "").trim();
+  return t && !/\s/.test(t) ? t : null;
+}
+function readJson(file: string): any {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
+}
+function writeJsonAtomic(file: string, data: unknown): void {
+  const tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+  fs.renameSync(tmp, file);
+}
+
+export function groupStartFile(cwd: string): string {
+  return path.join(path.resolve(String(cwd ?? "")), ".mux", "telegram-startgroup.json");
+}
+export function groupBindingFile(cwd: string): string {
+  return path.join(path.resolve(String(cwd ?? "")), ".mux", "telegram-group.json");
+}
+function groupStartLockFile(cwd: string): string {
+  return path.join(path.resolve(String(cwd ?? "")), ".mux", "telegram-startgroup.lock");
+}
+
+export function readGroupStartState(cwd: string): GroupStartState | null {
+  return readJson(groupStartFile(cwd));
+}
+
+/** Neuen Start-Group-Token erzeugen (atomic; ersetzt einen abgelaufenen/consumed). */
+export function createGroupStart(cwd: string, ttlMs = GROUP_START_TTL_MS): { token: string; expiresAt: number } {
+  const token = randomBytes(8).toString("hex");
+  const expiresAt = Date.now() + ttlMs;
+  writeJsonAtomic(groupStartFile(cwd), { token, expiresAt, consumed: false });
+  return { token, expiresAt };
+}
+
+/** Formal gültiger Token (nicht abgelaufen, nicht consumiert) — reine Prüfung. */
+export function peekGroupStart(cwd: string, token: unknown): boolean {
+  const t = String(token ?? "").trim();
+  const doc = readGroupStartState(cwd);
+  if (!t || !doc?.token || doc.consumed || typeof doc.expiresAt !== "number" || Date.now() > doc.expiresAt) return false;
+  return doc.token === t;
+}
+
+/** Token consumieren (erst nach erfolgreichem Proposal-Ingress aufrufen). */
+export function consumeGroupStart(cwd: string, token: unknown): boolean {
+  const t = String(token ?? "").trim();
+  const doc = readGroupStartState(cwd);
+  if (!t || !doc?.token || doc.consumed || Date.now() > Number(doc.expiresAt ?? 0) || doc.token !== t) return false;
+  writeJsonAtomic(groupStartFile(cwd), { ...doc, consumed: true });
+  return true;
+}
+
+/** Nach erfolgreichem Proposal: chatId als pending markieren (Confirm prüft das). */
+export function markGroupProposed(cwd: string, chatId: unknown): boolean {
+  const chat = validId(chatId);
+  const doc = readGroupStartState(cwd);
+  if (!chat || !doc || doc.consumed !== true) return false;
+  writeJsonAtomic(groupStartFile(cwd), { ...doc, chatId: chat, pending: true });
+  return true;
+}
+
+/** Bestätigte Gruppen-Bindung lesen — space-validiert (fremde Datei ⇒ null). */
+export function readGroupBinding(cwd: string, space?: string): GroupBinding | null {
+  const doc = readJson(groupBindingFile(cwd));
+  if (!doc || doc.kind !== "group" || typeof doc.chatId !== "string" || typeof doc.space !== "string") return null;
+  const want = space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
+  if (doc.space !== want) return null;
+  return doc as GroupBinding;
+}
+
+/** Bot-Adminrechte in einem Chat prüfen (getMe + getChatMember). */
+export async function checkGroupAdmin(token: string, chatId: string): Promise<{ ok: boolean; admin: boolean; error?: string }> {
+  try {
+    const me = await tgApi(token, "getMe");
+    const botId = me?.ok ? me?.result?.id : null;
+    if (!botId) return { ok: false, admin: false, error: String(me?.error ?? "getMe fehlgeschlagen") };
+    const r = await tgApi(token, "getChatMember", { chat_id: chatId, user_id: botId });
+    if (!r?.ok) return { ok: false, admin: false, error: String(r?.error ?? "getChatMember fehlgeschlagen") };
+    const status = String(r?.result?.status ?? "");
+    return { ok: true, admin: status === "creator" || status === "administrator" };
+  } catch (e: any) {
+    return { ok: false, admin: false, error: String(e?.message ?? e) };
+  }
+}
+
+export type ConfirmResult = { ok: boolean; error?: string };
+
+/**
+ * Gruppen-Bindung bestätigen. Prüft: pending + chatId + Space (aus cwd
+ * berechnet) + Bot-Adminrechte. Erfolg schreibt die Bindung, claimt den Chat im
+ * Registry (Kollision ⇒ deny) und DEAKTIVIERT die bisherige Legacy-Bindung
+ * dieses Workspaces (inbound + outbound).
+ */
+export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
+  token?: string;
+  adminCheck?: (token: string, chatId: string) => Promise<{ ok: boolean; admin: boolean; error?: string }>;
+  space?: string;
+  dir?: string;
+} = {}): Promise<ConfirmResult> {
+  const chat = validId(chatId);
+  const dir = opts.dir ?? telegramGlobalDir();
+  const space = opts.space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
+  if (!chat) return { ok: false, error: "invalid chat_id" };
+  const doc = readGroupStartState(cwd);
+  if (!doc || doc.pending !== true || String(doc.chatId ?? "") !== chat) {
+    return { ok: false, error: "no pending group proposal for this chat" };
+  }
+  if (readGroupBinding(cwd, space)) return { ok: false, error: "group already confirmed for this workspace" };
+  const adminCheck = opts.adminCheck ?? ((t: string, c: string) => checkGroupAdmin(t, c));
+  const botToken = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
+  if (botToken) {
+    const admin = await adminCheck(botToken, chat);
+    if (!admin.ok) return { ok: false, error: `cannot verify bot rights: ${admin.error}` };
+    if (!admin.admin) return { ok: false, error: "bot is not admin/creator in that chat — add it as admin first" };
+  }
+  // Bindung schreiben + Legacy-Bindung dieses Workspaces deaktivieren.
+  const legacy = readWorkspacePairing(cwd, space);
+  const legacyDisabled = legacy && legacy.chatId !== chat ? { chatId: legacy.chatId, disabledAt: new Date().toISOString() } : undefined;
+  writeJsonAtomic(groupBindingFile(cwd), {
+    space, chatId: chat, kind: "group", confirmedAt: new Date().toISOString(), ...(legacyDisabled ? { legacyDisabled } : {}),
+  });
+  writeJsonAtomic(groupStartFile(cwd), { ...doc, pending: false, confirmed: true, chatId: chat });
+  const claim = claimChat(cwd, { space, chatId: chat, kind: "group", source: "group-binding" }, dir);
+  if (!claim.ok && claim.reason === "collision") {
+    return { ok: false, error: `chat ${chat} is claimed by another workspace (conflict — denied for everyone)` };
+  }
+  if (legacyDisabled) {
+    disableChat(space, legacyDisabled.chatId, "superseded-by-group", dir);
+    const binding = readGroupBinding(cwd, space);
+    if (binding) writeJsonAtomic(groupBindingFile(cwd), { ...binding, legacyDisabled });
+  }
+  const state = readGroupStartState(cwd);
+  if (state?.token) removeStartToken(state.token, dir);
+  return { ok: true };
+}
+
+export type EnsureGroupResult = {
+  status: "confirmed" | "pending" | "link" | "token-only" | "skip" | "error";
+  link?: string;
+  token?: string;
+  expiresAt?: number;
+  chatId?: string;
+  reason?: string;
+};
+
+/**
+ * Start-Group-Link sicherstellen (reuse/pending/lock wie das private
+ * Auto-Pairing): gültiger offener Token wird wiederverwendet, eine offene
+ * Proposal nie überschrieben, abgelaufene Tokens neu erzeugt. Der Token-Hash
+ * landet im Registry (Roh-Token bleibt lokal).
+ */
+export async function ensureGroupStart(cwd: string, opts?: {
+  token?: string;
+  getUsername?: () => Promise<string | null>;
+  alive?: (p: number) => boolean;
+  now?: () => number;
+  dir?: string;
+  lockDir?: string;
+}): Promise<EnsureGroupResult> {
+  const now = opts?.now ?? (() => Date.now());
+  const dir = opts?.dir ?? telegramGlobalDir();
+  const space = computeSpaceId(path.resolve(String(cwd ?? "")));
+  try {
+    const binding = readGroupBinding(cwd, space);
+    if (binding) return { status: "confirmed", chatId: binding.chatId };
+    const lock = acquireLock(groupStartLockFile(cwd), { pid: process.pid, ts: now(), cwd: path.resolve(String(cwd ?? "")) }, opts?.alive);
+    if (!lock.acquired) return { status: "skip", reason: `startgroup-Lock gehalten (pid ${lock.holder?.pid ?? "?"})` };
+    try {
+      const st = readGroupStartState(cwd);
+      const open = !!st?.token && !st.consumed && typeof st.expiresAt === "number" && now() <= st.expiresAt;
+      if (st?.pending) return { status: "pending", token: st.token, expiresAt: st.expiresAt, chatId: st.chatId };
+      let token = st?.token;
+      let expiresAt = st?.expiresAt;
+      if (!open || !token) {
+        const created = createGroupStart(cwd);
+        token = created.token; expiresAt = created.expiresAt;
+      }
+      registerStartToken(token!, cwd, space, Math.max(1000, Number(expiresAt) - Date.now()), dir);
+      const getUsername = opts?.getUsername ?? (async () => {
+        const botToken = opts?.token ?? process.env.TELEGRAM_BOT_TOKEN;
+        return botToken ? (await import("./api.ts")).getBotUsername(botToken) : null;
+      });
+      const username = await getUsername();
+      if (!username) return { status: "token-only", token, expiresAt, reason: "getMe nicht erreichbar" };
+      return {
+        status: "link", token, expiresAt,
+        link: `https://t.me/${username}?startgroup=${token}&admin=${GROUP_START_ADMIN_PARAMS}`,
+      };
+    } finally {
+      releaseLockIfOwner(groupStartLockFile(cwd), process.pid);
+    }
+  } catch (e: any) {
+    return { status: "error", reason: String(e?.message ?? e) };
+  }
+}
+
+export type GroupChatDetails = {
+  link?: string;
+  token?: string;
+  expiresAt?: number;
+  qr?: string;
+  qrError?: string;
+  isTokenOnly?: boolean;
+  chatId?: string;
+};
+
+/** Anzegezustand für die Chat-Nachricht (Modell-Content bleibt tokenfrei). */
+export type GroupOnboardingState =
+  | { kind: "confirmed"; chatId: string }
+  | { kind: "pending"; chatId?: string }
+  | { kind: "link"; link: string; expiresAt?: number; qr?: string; qrError?: string }
+  | { kind: "token-only"; token: string; expiresAt?: number }
+  | { kind: "hidden"; reason?: string };
+
+export async function groupOnboardingState(cwd: string, opts?: {
+  token?: string;
+  getUsername?: () => Promise<string | null>;
+  now?: () => number;
+  dir?: string;
+  qr?: (link: string) => Promise<{ ok: boolean; qr?: string; error?: string }>;
+}): Promise<GroupOnboardingState> {
+  const space = computeSpaceId(path.resolve(String(cwd ?? "")));
+  const binding = readGroupBinding(cwd, space);
+  if (binding) return { kind: "confirmed", chatId: binding.chatId };
+  const r = await ensureGroupStart(cwd, opts);
+  if (r.status === "pending") return { kind: "pending", chatId: r.chatId };
+  if (r.status === "link" && r.link) {
+    const qrFn = opts?.qr ?? (async (link: string) => (await import("./qr.ts")).generatePairingQr(link));
+    const qr = await qrFn(r.link);
+    return qr.ok && qr.qr
+      ? { kind: "link", link: r.link, expiresAt: r.expiresAt, qr: qr.qr }
+      : { kind: "link", link: r.link, expiresAt: r.expiresAt, qrError: qr.error };
+  }
+  if (r.status === "token-only") return { kind: "token-only", token: r.token!, expiresAt: r.expiresAt };
+  return { kind: "hidden", reason: r.reason };
+}
+
+/** Outbound-/Inbound-Sicht eines Workspaces auf seinen (Legacy-)Chat. */
+export function legacyStatus(cwd: string, space?: string): { legacyChatId: string | null; groupChatId: string | null; legacyDisabled: boolean } {
+  const s = space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
+  const legacy = readWorkspacePairing(cwd, s);
+  const binding = readGroupBinding(cwd, s);
+  return {
+    legacyChatId: legacy?.chatId ?? null,
+    groupChatId: binding?.chatId ?? null,
+    legacyDisabled: !!binding && !!legacy && legacy.chatId !== binding.chatId,
+  };
+}
+
+/** Kurzfaktor für Diagnosen: Token-Hash (nie der Roh-Token). */
+export function startTokenHashRef(cwd: string): string | null {
+  const st = readGroupStartState(cwd);
+  return st?.token ? tokenIndexHash(st.token) : null;
+}

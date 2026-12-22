@@ -69,6 +69,14 @@ export function isLockOwner(file: string, pid: number): boolean {
   return !!l && l.pid === pid;
 }
 
+/** Lock nur freigeben, wenn dieser Pid der Owner ist (best effort, wirft nie). */
+export function releaseLockIfOwner(file: string, pid: number): boolean {
+  try {
+    if (isLockOwner(file, pid)) { fs.unlinkSync(file); return true; }
+    return false;
+  } catch { return false; }
+}
+
 /** Refresh NUR als Owner (read-then-atomic-write); false ⇒ Ownership verloren. */
 export function refreshLockIfOwner(file: string, pid: number, data?: Partial<LockData>): boolean {
   const l = readLock(file);

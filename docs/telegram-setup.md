@@ -20,20 +20,20 @@ freischalten.
    curl -s "https://api.telegram.org/bot<TOKEN>/getUpdates" \
      | python3 -c "import json,sys; print(json.load(sys.stdin)['result'][0]['message']['chat']['id'])"
    ```
-   → a number (e.g. `433008781`). That is your **chat id**.
+   → a number (e.g. `424242`). That is your **chat id**.
 
 ## 3. Store the credentials
 Add to `~/.pi/agent/mux.env` (the pi-mux secrets file, `chmod 600`):
 ```
 TELEGRAM_BOT_TOKEN=123456789:AAH...
-TELEGRAM_CHAT_ID=433008781
+TELEGRAM_CHAT_ID=424242
 ```
 The extension's secrets loader picks them up at session start. The token is a
 secret — all tools/poller redact it from any error output and never return it.
 
 Optional:
 ```
-TELEGRAM_ALLOWED_CHATS=-100123,433008781   # additional allowed chats (comma separated)
+TELEGRAM_ALLOWED_CHATS=-100123,424242   # additional allowed chats (comma separated)
 TELEGRAM_ROUTE_TO=orchestrator             # inbound target agent (default: orchestrator)
 TELEGRAM_POLL=1                            # opt-in for the inbound poller
 ```
