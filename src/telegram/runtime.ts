@@ -115,7 +115,7 @@ export function ensurePoller(cwd: string, opts?: {
   const wantLockMode = tgLockMode(mode);
   const resolved = path.resolve(cwd);
   const space = opts?.space ?? computeSpaceId(resolved);
-  if (!token) return { ok: false, error: "TELEGRAM_BOT_TOKEN fehlt" };
+  if (!token) return { ok: false, error: "TELEGRAM_BOT_TOKEN is missing" };
   if (process.env.TELEGRAM_POLL !== "1") return { ok: false, error: "TELEGRAM_POLL!=1 (explicit opt-in missing)" };
 
   // Registry/offset/state live PER TOKEN — the global lock stays per token in

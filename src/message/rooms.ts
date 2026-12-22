@@ -46,7 +46,7 @@ export function expandRoomTarget(cwd: string, room: string, selfName: string): {
   const r = String(room ?? "").trim();
   if (!ROOM_NAME_RE.test(r)) return { ok: false, error: `invalid room name '#${room}'` };
   let members: string[] = [];
-  try { const doc = JSON.parse(fs.readFileSync(roomFile(cwd, r), "utf8")); if (Array.isArray(doc?.members)) members = doc.members.map(String); } catch { /* fehlt */ }
+  try { const doc = JSON.parse(fs.readFileSync(roomFile(cwd, r), "utf8")); if (Array.isArray(doc?.members)) members = doc.members.map(String); } catch { /* missing */ }
   members = members.filter((m) => m && m !== selfName);
   if (members.length === 0) return { ok: false, error: `unknown room #${r} (no members or empty file)` };
   return { ok: true, members };

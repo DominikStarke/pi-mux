@@ -43,7 +43,7 @@ export const defaultQrRun: QrRun = (cmd, args, { input, timeoutMs, maxBytes }) =
     }, timeoutMs);
     child.on("error", (e) => {
       try { child.kill("SIGKILL"); } catch { /* already gone */ }
-      finish({ ok: false, error: String(e?.message || e) }); // ENOENT = Binary fehlt
+      finish({ ok: false, error: String(e?.message || e) }); // ENOENT = binary missing
     });
     child.stdout?.on("data", (c) => {
       out += c;
