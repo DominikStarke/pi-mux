@@ -333,7 +333,7 @@ export function readLegacyOffset(cwd: string): number | null {
 }
 
 export type OffsetDecision =
-  | { ok: true; offset: number; source: "migration" | "legacy-holder" | "fresh" }
+  | { ok: true; offset: number; source: "central" | "migration" | "legacy-holder" | "fresh" }
   | { ok: false; reason: "migration-required"; candidates: { cwd: string; offset: number | null }[] };
 
 /**
@@ -346,6 +346,11 @@ export type OffsetDecision =
  */
 export function decideStartOffset(opts: { legacyCwd?: string | null; dir?: string; workspaces?: WorkspaceEntry[] } = {}): OffsetDecision {
   const dir = opts.dir ?? defaultRegistryDir();
+  // Ein vorhandener zentraler Offset hat VORRANG: die Migrationsentscheidung gilt
+  // nur initial (Review C9) — sonst würde z.B. skip-backlog bei jedem Restart
+  // erneut den Backlog verwerfen.
+  const central = readCentralOffset(dir);
+  if (central !== null) return { ok: true, offset: central, source: "central" };
   const migration = readMigration(dir);
   if (migration) return { ok: true, offset: migration.offset, source: "migration" };
   if (opts.legacyCwd) {

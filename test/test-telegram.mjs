@@ -18,6 +18,7 @@ import {
 } from "../src/telegram/shared.ts";
 import { pollTelegramUpdates } from "../src/telegram/poller.ts";
 import { ensurePoller, assumeOwnership, routerStartupDecision } from "../src/telegram/runtime.ts";
+import { routerDirForToken, readCentralOffset, writeCentralOffset, readMigration, claimChat, resolveChat } from "../src/telegram/registry.ts";
 import { acquireLock, refreshLockIfOwner, readLock } from "../src/telegram/lock.ts";
 
 
@@ -261,9 +262,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const res2 = ensurePoller(cwd, { lockDir, pidAlive: () => false, spawnImpl: (_c, _a, o) => { spawnEnv = o?.env; return { on() {}, unref() {} }; } });
   check("ENSURE: toter Legacy-Holder → Router gespawnt", res2.ok === true && res2.spawned === true && res2.migrated === true);
   check("ENSURE: Router-Mode + Legacy-cwd an den Child übergeben", spawnEnv?.MUX_TG_MODE === "router" && spawnEnv.MUX_TG_LEGACY_CWD === "/other/workspace");
-  check("ENSURE: globaler Lock trägt role router", JSON.parse(fs.readFileSync(glob("TESTTOKEN"), "utf8")).role === "router");
-  check("ENSURE: Workspace in der Registry (space + routeTo)", (() => {
-    const reg = JSON.parse(fs.readFileSync(path.join(lockDir, "registry.json"), "utf8"));
+  const lockDoc = JSON.parse(fs.readFileSync(glob("TESTTOKEN"), "utf8"));
+  check("ENSURE: globaler Lock ist starter im router-Modus", lockDoc.role === "starter" && lockDoc.mode === "router");
+  check("ENSURE: Workspace in der Registry (Token-Dir, space + routeTo)", (() => {
+    const reg = JSON.parse(fs.readFileSync(path.join(routerDirForToken("TESTTOKEN", lockDir), "registry.json"), "utf8"));
     const entry = Object.values(reg.workspaces)[0];
     return entry?.cwd === path.resolve(cwd) && !!entry.routeTo;
   })());
@@ -273,7 +275,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const res3 = ensurePoller(cwd2, { lockDir, token: "TESTTOKEN", pidAlive: () => true, spawnImpl: () => { throw new Error("darf nicht laufen"); } });
   check("ENSURE: Router von anderem Workspace lebt → already, kein Spawn", res3.ok === true && res3.already === true);
   check("ENSURE: bereits registrierter Workspace wird nachgeführt", (() => {
-    const reg = JSON.parse(fs.readFileSync(path.join(lockDir, "registry.json"), "utf8"));
+    const reg = JSON.parse(fs.readFileSync(path.join(routerDirForToken("TESTTOKEN", lockDir), "registry.json"), "utf8"));
     return Object.values(reg.workspaces).some((w) => w.cwd === path.resolve(cwd2));
   })());
 
@@ -300,6 +302,80 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   if (saved.poll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = saved.poll;
   if (saved.tok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = saved.tok;
 }
+
+// ─── G3. Review B7/C8/C10: Token-Isolation, Lock-Handoff, Registry-Fehler ─────
+{
+  const lockDir = mkCwd();
+  // B7: Registry/Offset/State pro Token (gleiche Basis, unterschiedliche Hashes).
+  const d1 = routerDirForToken("TOKEN-ONE", lockDir);
+  const d2 = routerDirForToken("TOKEN-TWO", lockDir);
+  check("TOKEN-ISO: Registry-Dirs unterscheiden sich pro Token", d1 !== d2 && d1.startsWith(lockDir) && d2.startsWith(lockDir));
+  claimChat("/w/a", { space: "sp-a", chatId: "-100", kind: "group", source: "group-binding" }, d1);
+  claimChat("/w/b", { space: "sp-b", chatId: "-100", kind: "group", source: "group-binding" }, d2);
+  check("TOKEN-ISO: Claims kreuzen nicht (gleicher Chat, zwei Tokens)",
+    resolveChat("-100", d1).space === "sp-a" && resolveChat("-100", d2).space === "sp-b");
+  writeCentralOffset(111, d1); writeCentralOffset(222, d2);
+  check("TOKEN-ISO: zentrale Offsets getrennt", readCentralOffset(d1) === 111 && readCentralOffset(d2) === 222);
+
+  // C8: assumeOwnership mit Rolle — Handoff für starter UND passende Rolle.
+  const cwd = mkCwd();
+  const sleeper = spawn("sleep", ["5"]);
+  const lf = path.join(cwd, ".mux", "router.lock");
+  fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
+  process.chdir(cwd);
+  fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "starter", mode: "router" }));
+  check("LOCK-ROLE: starter(router)-Lock → Handoff als router", assumeOwnership(lf, "router") === true);
+  check("LOCK-ROLE: Handoff schreibt role/mode router", (() => { const d = JSON.parse(fs.readFileSync(lf, "utf8")); return d.role === "router" && d.mode === "router" && d.pid === process.pid; })());
+  fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "starter", mode: "poller" }));
+  check("LOCK-ROLE: starter(poller)-Lock beim router-Handoff → false", assumeOwnership(lf, "router") === false);
+  fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "poller" }));
+  check("LOCK-ROLE: manueller poller-Lock ohne starter-Markierung → kein Handoff (Bestand)", assumeOwnership(lf, "poller") === false);
+  fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "starter" }));
+  check("LOCK-ROLE: legacy starter ohne mode → Handoff als poller", assumeOwnership(lf, "poller") === true);
+  sleeper.kill();
+  process.chdir(REPO);
+
+  // C10: Registry-Fehler ⇒ kein Router-Start.
+  const cwd2 = mkCwd();
+  const res = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG", pidAlive: () => false, registerImpl: () => false, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
+  check("REG-ERR: Registrierungsfehler → kein Start, klare Meldung", res.ok === false && /Registry-Registrierung/.test(res.error ?? ""), res.error);
+  const res2 = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG2", pidAlive: () => false, claimSyncImpl: () => { throw new Error("claims kaputt"); }, spawnImpl: () => { throw new Error("x"); } });
+  check("REG-ERR: Claim-Spiegelungsfehler → kein Start", res2.ok === false && /Claim-Spiegelung/.test(res2.error ?? ""));
+
+  // Child bekommt das Token-Dir explizit + Log liegt dort.
+  const cwd3 = mkCwd();
+  let env = null;
+  ensurePoller(cwd3, { lockDir, token: "TOKEN-ENV", pidAlive: () => false, spawnImpl: (_c, _a, o) => { env = o?.env; return { on() {}, unref() {} }; } });
+  check("TOKEN-ISO: Child erhält MUX_TELEGRAM_LOCK_DIR = Token-Dir", env?.MUX_TELEGRAM_LOCK_DIR === routerDirForToken("TOKEN-ENV", lockDir));
+  check("TOKEN-ISO: Router-Log pro Token (nicht im ersten Workspace)", fs.existsSync(path.join(routerDirForToken("TOKEN-ENV", lockDir), "router.log")));
+}
+
+// ─── G4. Review C9: zentraler Offset vor persistenter Migration ───────────────
+{
+  const dir = mkCwd();
+  const legacy = mkCwd();
+  fs.mkdirSync(path.join(legacy, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(legacy, ".mux/telegram-offset.json"), JSON.stringify({ offset: 300 }));
+  // Restart nach skip-backlog: zentraler Offset gewinnt, Migration wirkt nicht erneut.
+  applySkip(dir);
+  writeCentralOffset(500, dir);
+  const r1 = routerStartupDecision({ dir, legacyCwd: legacy, migrationMode: "skip-backlog" });
+  check("OFFSET-RESTART: zentraler Offset nach skip hat Vorrang (kein erneuter Skip)", r1.ok === true && r1.offset === 500 && r1.source === "central");
+  // Restart nach replay.
+  const dir2 = mkCwd();
+  applyReplay(dir2);
+  writeCentralOffset(42, dir2);
+  const r2 = routerStartupDecision({ dir: dir2, migrationMode: "replay" });
+  check("OFFSET-RESTART: zentraler Offset nach replay hat Vorrang", r2.ok === true && r2.offset === 42);
+  check("OFFSET-RESTART: bestehende Entscheidung wird nicht überschrieben", readMigration(dir2).offset === 0);
+  // Ohne zentralen Offset greift die Migration wie bisher.
+  const dir3 = mkCwd();
+  const r3 = routerStartupDecision({ dir: dir3, legacyCwd: legacy, migrationMode: "replay" });
+  check("OFFSET-INITIAL: ohne zentralen Offset → Migrationsentscheidung", r3.ok === true && r3.offset === 0 && r3.source === "migration");
+}
+function applySkip(dir) { const { applyOffsetMigration } = registryMod; applyOffsetMigration("skip-backlog", { dir }); }
+function applyReplay(dir) { const { applyOffsetMigration } = registryMod; applyOffsetMigration("replay", { dir }); }
+import * as registryMod from "../src/telegram/registry.ts";
 
 // ─── G2. routerStartupDecision: M1 übernehmen, M2 fail-closed ────────────────
 {

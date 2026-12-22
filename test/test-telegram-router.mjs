@@ -90,36 +90,48 @@ const msg = (uid, chatId, text, extra = {}) => ({
   check("DENY: Owner-Workspace bleibt ungeschrieben (kein Reply-Mapping)", !fs.existsSync(path.join(a2, ".mux", "telegram-replies.json")));
 }
 
-// ─── 2b. Env-Allowlist-Fallback: genau ein Workspace ⇒ Route, mehrere ⇒ deny ──
+// ─── 2b. Review B4: kein Env-Fallback — unbekannter Chat bleibt default-deny ───
 {
-  const { dir, a, b } = setup();
+  const { dir, b } = setup();
   fs.mkdirSync(path.join(b, ".mux"), { recursive: true });
   fs.writeFileSync(path.join(b, ".mux", "telegram-allowlist.json"), JSON.stringify({ chats: ["-888"] }));
-  // Workspace-B-Datei kennt den Chat; die Env bleibt leer (sie ist pro Machine
-  // geteilt und würde jeden Workspace treffen → dann wäre der Chat ambivalent).
-  const m = mockFetch([msg(15, "-888", "env-erlaubt"), msg(16, "-889", "niemand erlaubt")]);
+  const savedEnv = process.env.TELEGRAM_ALLOWED_CHATS;
+  process.env.TELEGRAM_ALLOWED_CHATS = "-888,-999";
+  const m = mockFetch([msg(15, "-888", "env-erlaubt aber nicht geclaimt"), msg(16, "-999", "nur in der Env")]);
   const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
-  check("ENV-FALLBACK: genau ein Workspace kennt den Chat → dorthin geroutet", r.delivered === 1 && m.ingresses[0].space === "sp-b" && m.ingresses[0].to === "boss");
-  check("ENV-FALLBACK: unbekannter Chat bleibt deny", r.delivered === 1 && m.ingresses.every((i) => i.telegram.chat_id === "-888"));
-  // Kennen mehrere Workspaces denselben Chat (gleiche Env) ⇒ ambivalent ⇒ deny.
-  fs.mkdirSync(path.join(a, ".mux"), { recursive: true });
-  fs.writeFileSync(path.join(a, ".mux", "telegram-allowlist.json"), JSON.stringify({ chats: ["-888"] }));
-  const m2 = mockFetch([msg(17, "-888", "geteilter env-Chat")]);
-  const r2 = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m2.f, serverUrl: "http://x", offset: 18 });
-  check("ENV-FALLBACK: von mehreren Workspaces geteilt → default-deny", r2.delivered === 0 && m2.ingresses.length === 0);
+  check("DENY-FIX: Env-Allowlist allein routet NICHT (default-deny)", r.delivered === 0 && m.ingresses.length === 0);
+  if (savedEnv === undefined) delete process.env.TELEGRAM_ALLOWED_CHATS; else process.env.TELEGRAM_ALLOWED_CHATS = savedEnv;
 }
 
-// Geteilte Env-Allowlist (mux.env ist pro Machine) ⇒ von mehreren Workspaces
-// gesehen ⇒ ambivalent ⇒ default-deny (kein Raten, kein last-writer).
+// ─── 2c. Review B5: unbekannter /start-Token fällt durch wie eine Nachricht ───
 {
-  const { dir, a, b } = setup();
-  const savedEnv = process.env.TELEGRAM_ALLOWED_CHATS;
-  process.env.TELEGRAM_ALLOWED_CHATS = "-999";
-  const m = mockFetch([msg(18, "-999", "geteilter env-Chat")]);
+  const { dir, a } = setup();
+  const m = mockFetch([msg(17, "-100", "/start deadbeef"), msg(18, "-999", "/start deadbeef")]);
   const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
-  check("ENV-FALLBACK: geteilte Env-Allowlist über mehrere Workspaces → default-deny", r.delivered === 0 && m.ingresses.length === 0);
-  void a; void b;
-  if (savedEnv === undefined) delete process.env.TELEGRAM_ALLOWED_CHATS; else process.env.TELEGRAM_ALLOWED_CHATS = savedEnv;
+  check("START-FIX: gebundener Chat mit ungültigem Token → normale Nachricht", r.delivered === 1 && m.ingresses.length === 1 && m.ingresses[0].space === "sp-a" && /\/start deadbeef/.test(m.ingresses[0].text));
+  check("START-FIX: unbekannter Chat mit ungültigem Token → kein Ingress", m.ingresses.every((i) => i.telegram.chat_id === "-100"));
+  void a;
+}
+
+// ─── 2d. Review B6: Buchführungs-Fehler hält den Offset (Retry) ───────────────
+{
+  const { dir, b } = setup();
+  const grp = await import("../src/telegram/group.ts");
+  const g = grp.createGroupStart(b);
+  const { registerStartToken } = await import("../src/telegram/registry.ts");
+  registerStartToken(g.token, b, "sp-b", 60_000, dir);
+  // Owner-Workspace-Datei verschwindet ⇒ consumeGroupStart schlägt fehl.
+  fs.rmSync(grp.groupStartFile(b), { force: true });
+  const m = mockFetch([msg(19, "-555", `/start ${g.token}`)]);
+  const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
+  check("BOOKKEEP: consume-Fehler → ok:false, kein Offset-Advance, Token bleibt indexiert",
+    r.ok === false && /bookkeeping/.test(r.error ?? "") && (await import("../src/telegram/registry.ts")).readCentralOffset(dir) === null);
+  // Wiederherstellen: derselbe Durchlauf kann erneut arbeiten (identische id).
+  fs.mkdirSync(path.join(b, ".mux"), { recursive: true });
+  fs.writeFileSync(grp.groupStartFile(b), JSON.stringify({ token: g.token, expiresAt: Date.now() + 60_000, consumed: false }));
+  const m2 = mockFetch([msg(19, "-555", `/start ${g.token}`)]);
+  const r2 = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m2.f, serverUrl: "http://x", offset: 0 });
+  check("BOOKKEEP: Retry mit derselben id funktioniert", r2.ok === true && r2.delivered === 1 && m2.ingresses[0].id === "tg-19");
 }
 
 // ─── 3. /start-Disambiguierung: Gruppen-Token vs. Pairing-Token ───────────────
@@ -217,6 +229,28 @@ const msg = (uid, chatId, text, extra = {}) => ({
   const ps = readPairingState(cwd2); consumePairing(cwd2, ps.token);
   check("HEALTH-CHECK: nur Legacy-Bindung → no-group", checkGroupHealth(cwd2, { dir }).status === "no-group" && readWorkspacePairing(cwd2, computeSpaceId(cwd2)) === null);
 }
+
+// ─── 8. Review C11: Health respektiert lastError/blocked und echte Pids ───────
+{
+  const cwd = mk("rtr-h3"); const dir = mk("rtr-h3-d");
+  fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(cwd, ".mux", "telegram-group.json"), JSON.stringify({ space: computeSpaceId(cwd), chatId: "-1", kind: "group", confirmedAt: "t" }));
+  const { claimChat } = await import("../src/telegram/registry.ts");
+  claimChat(cwd, { space: computeSpaceId(cwd), chatId: "-1", kind: "group", source: "group-binding" }, dir);
+  const state = (o) => fs.writeFileSync(path.join(dir, "router-state.json"), JSON.stringify(o));
+  state({ pid: process.pid, lastPollAt: new Date().toISOString() });
+  check("HEALTH2: frischer State → healthy", checkGroupHealth(cwd, { dir }).status === "confirmed-healthy");
+  state({ pid: process.pid, lastPollAt: new Date().toISOString(), lastError: "ingress POST failed" });
+  check("HEALTH2: lastError → unhealthy", (() => { const h = checkGroupHealth(cwd, { dir }); return !h.ok && /ingress/.test(h.detail ?? ""); })());
+  state({ pid: process.pid, lastPollAt: new Date().toISOString(), blocked: "offset-migration-required" });
+  check("HEALTH2: blocked → router-blocked", checkGroupHealth(cwd, { dir }).status === "router-blocked");
+  state({ pid: 999999, lastPollAt: new Date().toISOString() });
+  check("HEALTH2: toter Pid (echter pidAlive) → router-dead", checkGroupHealth(cwd, { dir }).status === "router-dead");
+  check("HEALTH2: injizierter lebender Pid → healthy", checkGroupHealth(cwd, { dir, pidAlive: () => true }).status === "confirmed-healthy");
+  fs.rmSync(path.join(dir, "router-state.json"), { force: true });
+  check("HEALTH2: kein State → router-dead", checkGroupHealth(cwd, { dir }).status === "router-dead");
+}
+
 
 console.log(failures === 0 ? "\nALL ROUTER TESTS PASSED" : `\n${failures} ROUTER TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

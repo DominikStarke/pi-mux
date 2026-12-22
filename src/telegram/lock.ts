@@ -8,7 +8,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-export type LockData = { pid: number; ts: number; cwd?: string; role?: "starter" | "poller" };
+export type LockData = { pid: number; ts: number; cwd?: string; role?: "starter" | "poller" | "router"; mode?: "poller" | "router" };
 
 export const LOCK_STALE_MS = 60_000;
 

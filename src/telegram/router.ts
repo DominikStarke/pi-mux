@@ -18,7 +18,8 @@
  */
 import * as path from "node:path";
 import { computeSpaceId } from "../message/session.ts";
-import { redactSecret, recordReply, consumePairing, markPairingProposed, inboundFrameText, isChatAllowed } from "./shared.ts";
+import { pidAlive } from "./lock.ts";
+import { redactSecret, recordReply, consumePairing, markPairingProposed, inboundFrameText } from "./shared.ts";
 import {
   readRegistry, resolveChat, noteChatHealth, readChatHealth, lookupStartToken, lookupPairToken, removeStartToken,
   removePairToken, readCentralOffset, writeCentralOffset, readRouterState, defaultRegistryDir, OFFSET_SKIP_BACKLOG,
@@ -60,20 +61,6 @@ function routeToFor(dir: string, space: string): string {
 }
 function cwdFor(dir: string, space: string): string {
   return readRegistry(dir).workspaces?.[space]?.cwd || "";
-}
-
-/**
- * Fallback für den Fall „Chat ist in der Registry UNBEKANNT": explizit
- * konfigurierte Allowlists (Env `TELEGRAM_ALLOWED_CHATS` + bestätigte Chats im
- * Workspace-File)weiterhin nutzen — nur wenn GENAU EIN Workspace den
- * Chat kennt (sonst default-deny). So bleiben bestehende Env-Allowlist-Setups
- * ohne Registry-Claim funktionsfähig, ohne First-/Last-Writer-Effekt.
- */
-function envFallbackTarget(chatId: string, dir: string): { ok: boolean; space?: string; cwd?: string; reason?: string } {
-  const hits = Object.values(readRegistry(dir).workspaces ?? {}).filter((w) => isChatAllowed(w.cwd, chatId));
-  if (hits.length === 1) return { ok: true, space: hits[0].space, cwd: hits[0].cwd };
-  if (hits.length > 1) return { ok: false, reason: "ambiguous" };
-  return { ok: false, reason: "unknown" };
 }
 
 /** Ein Durchlauf: holt Updates, routet sie, persistiert den zentralen Offset. */
@@ -170,9 +157,14 @@ export async function pollRoutedUpdates(opts: {
           telegram: { chat_id: chatId, message_id: m.message_id ?? null, is_channel_post: kind.includes("channel") },
         });
         if (!okIngress) { res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed (group start)"); return res; }
-        consumeGroupStart(groupOwner.cwd, token);
-        markGroupProposed(groupOwner.cwd, chatId);
-        removeStartToken(token, dir);
+        const bookkeeping = consumeGroupStart(groupOwner.cwd, token)
+          && markGroupProposed(groupOwner.cwd, chatId)
+          && removeStartToken(token, dir);
+        if (!bookkeeping) {
+          // Buchführung fehlgeschlagen ⇒ Offset bleibt stehen, Retry mit derselben id.
+          res.ok = false; res.error = redactSecret(opts.token, "group start bookkeeping failed (retry with same id)");
+          return res;
+        }
         res.processed++; res.delivered++; advance();
         continue;
       }
@@ -186,23 +178,25 @@ export async function pollRoutedUpdates(opts: {
           telegram: { chat_id: chatId, message_id: m.message_id ?? null, is_channel_post: kind.includes("channel") },
         });
         if (!okIngress) { res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed (pairing)"); return res; }
-        consumePairing(pairOwner.cwd, token);
-        markPairingProposed(pairOwner.cwd, chatId);
-        removePairToken(token, dir);
+        const pairBookkeeping = consumePairing(pairOwner.cwd, token)
+          && markPairingProposed(pairOwner.cwd, chatId)
+          && removePairToken(token, dir);
+        if (!pairBookkeeping) {
+          res.ok = false; res.error = redactSecret(opts.token, "pairing bookkeeping failed (retry with same id)");
+          return res;
+        }
         res.processed++; res.delivered++; advance();
         continue;
       }
-      // Weder Gruppen- noch Pairing-Token ⇒ default-deny.
-      res.skipped++; advance();
-      continue;
+      // Weder Gruppen- noch Pairing-Token ⇒ wie eine NORMALE Nachricht behandeln:
+      // ein allowlisteter/gebundener Chat bleibt erreichbar, ein unbekannter Chat
+      // fällt unten über resolveChat auf default-deny zurück.
     }
 
     // ── normale Nachricht: chat_id → Workspace (default-deny) ────────────────
-    let target = resolveChat(chatId, dir);
-    if (!target.ok && target.reason === "unknown") {
-      const fb = envFallbackTarget(chatId, dir);
-      if (fb.ok) target = { ok: true, space: fb.space!, cwd: fb.cwd!, kind: "private", claim: null as any };
-    }
+    //Claims sind bei der Registrierung verbindlich gespiegelt — es gibt keinen
+    //Env-Fallback: unbekannt/ambivalent/deaktiviert ⇒ default-deny.
+    const target = resolveChat(chatId, dir);
     if (!target.ok) { res.skipped++; advance(); continue; }
     if (!text.trim()) { res.skipped++; advance(); continue; }
 
@@ -229,7 +223,7 @@ export async function pollRoutedUpdates(opts: {
  *  (Registry/Files), injizierbar für Tests. */
 export type GroupHealth = {
   ok: boolean;
-  status: "confirmed-healthy" | "no-group" | "router-dead" | "bot-not-admin" | "binding-invalid";
+  status: "confirmed-healthy" | "no-group" | "router-dead" | "router-blocked" | "bot-not-admin" | "binding-invalid";
   chatId?: string;
   detail?: string;
 };
@@ -246,7 +240,7 @@ export function checkGroupHealth(cwd: string, opts: {
   const dir = opts.dir ?? defaultRegistryDir();
   const space = opts.space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
   const now = opts.now ?? (() => Date.now());
-  const alive = opts.pidAlive ?? (() => true);
+  const alive = opts.pidAlive ?? pidAlive; // Review C11: echter Prozess-Check
   const binding = readGroupBinding(cwd, space);
   if (!binding) return { ok: false, status: "no-group", detail: "keine bestätigte Gruppen-Bindung" };
   const chatId = binding.chatId;
@@ -259,9 +253,14 @@ export function checkGroupHealth(cwd: string, opts: {
   // 2) Router lebendig?
   const state = readRouterState(dir);
   const lastPoll = Date.parse(String(state?.lastPollAt ?? ""));
-  const fresh = Number.isFinite(lastPoll) && now() - lastPoll <= (opts.routerFreshMs ?? ROUTER_STATE_FRESH_MS);
-  if (!fresh || !alive(Number(state?.pid ?? 0))) {
-    return { ok: false, status: "router-dead", chatId, detail: state?.lastError ? String(state.lastError) : "kein frischer Router-State" };
+  const fresh = !!state && Number.isFinite(lastPoll) && now() - lastPoll <= (opts.routerFreshMs ?? ROUTER_STATE_FRESH_MS);
+  // Review C11: ein blocked/failure-Zustand ist immer unhealthy — auch wenn der
+  // Prozess sichtbar lebt (z.B. Offset-Migration fehlt, getUpdates-Fehler).
+  if (!state || state.blocked || state.lastError) {
+    return { ok: false, status: state?.blocked ? "router-blocked" : "router-dead", chatId, detail: String(state?.lastError ?? state?.blocked ?? "kein Router-State") };
+  }
+  if (!fresh || !alive(Number(state.pid ?? 0))) {
+    return { ok: false, status: "router-dead", chatId, detail: "kein frischer Router-State" };
   }
   // 3) Bot-Rechte (nur wenn ein my_chat_member-Signal vorliegt).
   const health = readChatHealth(chatId, dir);
