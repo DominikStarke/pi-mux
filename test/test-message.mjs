@@ -307,7 +307,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
 
   // 4. Two identical names IN the own space → 409 ambiguous (no first-wins).
   let err2 = null;
-  try { await sendMsg(muxUrl(), "xed", "dup", "wer von euch?", spA); } catch (e) { err2 = e; }
+  try { await sendMsg(muxUrl(), "xed", "dup", "who of you?", spA); } catch (e) { err2 = e; }
   check("SPACE: duplicate in own space → 409 ambiguous", !!err2 && /ambiguous/.test(String(err2?.message)), String(err2?.message));
 
   states.forEach((s) => stopReceiving(s));
@@ -523,14 +523,14 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   };
   const settle = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // knownPeers from the E2E-Teil: s2 (uuid bbbb…) was connected → offline parkbar.
+  // knownPeers from the E2E part: s2 (uuid bbbb…) was connected → can be parked offline.
   const OB = s2.uuid;
 
   // 1. urgent:false live (target offline) → Frame carries urgent:false in the Outbox.
   const qUrg = await post("/msg", { from: "src", to: "beta", text: "b2-urgent-false", urgent: false });
   check("URGENT: offline-Park accepts (queued:true)", qUrg.data.ok === true && qUrg.data.queued === true && Array.isArray(qUrg.data.delivered) && qUrg.data.delivered.length === 0);
 
-  // 2. Reconnect von beta → Redelivery keeps urgent:false (Outbox-Persistenz).
+  // 2. Reconnect from beta → redelivery keeps urgent:false (outbox persistence).
   const frames = [];
   const ctrl = new AbortController();
   const reader = (async () => {
@@ -634,7 +634,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
     return { status: r.status, data: await r.json() };
   };
   const settle = (ms) => new Promise((r) => setTimeout(r, ms));
-  // s2 (beta, uuid bbbb…) was last connected → as offline parkbar known.
+  // s2 (beta, uuid bbbb…) was last connected → known as parkable offline.
   const q = await post("/msg", { from: "src", to: "beta", text: "b3-wire", context: ["file.txt:1-3"] });
   check("CTX-WIRE: offline-Park with context accepts", q.data.ok === true && q.data.queued === true);
   const frames = [];
@@ -764,9 +764,9 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const settle = (ms) => new Promise((r) => setTimeout(r, ms));
   const dirR = fs.mkdtempSync(path.join(os.tmpdir(), "mux-rooms-"));
 
-  // 0. agent-def: rooms:-Liste is wie tools: geparst.
+  // 0. agent-def: the rooms: list is parsed like tools:.
   const defR = parseAgentDef(["Name: rmx", "rooms:", "  - rr-test", "  - rr-andere"].join("\n"));
-  check("ROOMS-DEF: rooms:-Liste geparst", Array.isArray(defR.rooms) && defR.rooms.length === 2 && defR.rooms[0] === "rr-test" && defR.rooms[1] === "rr-andere");
+  check("ROOMS-DEF: the rooms: list is parsed", Array.isArray(defR.rooms) && defR.rooms.length === 2 && defR.rooms[0] === "rr-test" && defR.rooms[1] === "rr-andere");
 
   // 1. Auto-Join: writes, deduppt, skips invalid names.
   joinRooms(dirR, "agentX", ["rr-test", "../evil", "", "a/b", null]);
@@ -877,7 +877,7 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   const absDir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-skills-abs-"));
   const defFile = path.join(defDir, "agent.yaml");
 
-  // 1. Parse: skills:-Liste wie tools:/rooms:.
+  // 1. Parse: the skills: list like tools:/rooms:.
   const defS = parseAgentDef(["Name: sk", "skills:", "  - web-research", "  - ../shared/pdf-tools"].join("\n"));
   check("SKILLS: parse reads skills:-Liste", Array.isArray(defS.skills) && defS.skills.length === 2 && defS.skills[0] === "web-research");
   check("SKILLS: Empty-Check erkennt skills-only Def", loadAgentDef(writeTempFile(defFile, "skills:\n  - x\n")) !== null);
@@ -889,8 +889,8 @@ check("PATH: without env → repo agents", builtin !== null && fs.readFileSync(b
   check("SKILLS: .pi/skills-Fallback (basename)", resolveSkillPath(defFile, cwd, "fallback-skill") === path.join(cwd, ".pi", "skills", "fallback-skill"));
   check("SKILLS: fehlend → weggelassen (null, no Throw)", resolveSkillPath(defFile, cwd, "missing-name") === null && resolveSkillPath(defFile, cwd, "") === null);
 
-  // 3. resources_discover-Semantik (handler-Logik nachgebaut, da index.ts
-  //    pi not exportiert): only skillPaths if skills set, never werfen.
+  // 3. resources_discover semantics (handler logic mirrored, since index.ts
+  //    is not importable by pi): only skillPaths if skills are set, never throw.
   const discover = (def, source) => {
     try {
       if (!def?.skills?.length || !source) return { skillPaths: [] };
@@ -919,7 +919,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   const absDir = fs.mkdtempSync(path.join(os.tmpdir(), "mux-prompts-abs-"));
   const defFile = path.join(defDir, "agent.yaml");
 
-  // 1. Parse: prompts:-Liste wie skills:/tools:.
+  // 1. Parse: the prompts: list like skills:/tools:.
   const defP = parseAgentDef(["Name: pr", "prompts:", "  - review", "  - ../shared/lint"].join("\n"));
   check("PROMPTS: parse reads prompts:-Liste", Array.isArray(defP.prompts) && defP.prompts.length === 2 && defP.prompts[0] === "review");
   check("PROMPTS: Empty-Check erkennt prompts-only Def", loadAgentDef(writeTempFile(defFile, "prompts:\n  - x\n")) !== null);
@@ -931,7 +931,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
   check("PROMPTS: .pi/prompts-Fallback (basename)", resolvePromptPath(defFile, cwd, "fallback-prompt") === path.join(cwd, ".pi", "prompts", "fallback-prompt"));
   check("PROMPTS: fehlend → weggelassen (null, no Throw)", resolvePromptPath(defFile, cwd, "missing-name") === null && resolvePromptPath(defFile, cwd, "") === null);
 
-  // 3. discover-Semantik (handler-Logik nachgebaut wie im SKILLS-Check):
+  // 3. discover semantics (handler logic mirrored as in the SKILLS check):
   //    promptPaths only if prompts set; skillPaths UNAFFECTED; never werfen.
   const discover = (def, source) => {
     try {
@@ -954,7 +954,7 @@ function writeTempFile(p, content) { fs.mkdirSync(path.dirname(p), { recursive: 
 
 // ─── Unit: MCP in Agent-Defs (resolveMcpConfigs, companion .mux/mcp.yaml) ────
 {
-  // 1. Parse: mcp:-Liste wie skills:/tools:.
+  // 1. Parse: the mcp: list like skills:/tools:.
   const defM = parseAgentDef(["Name: mc", "mcp:", "  - jira", "  - filesystem"].join("\n"));
   check("MCP: parse reads mcp:-Liste", Array.isArray(defM.mcp) && defM.mcp.length === 2 && defM.mcp[0] === "jira");
   const dirM = fs.mkdtempSync(path.join(os.tmpdir(), "mux-mcp-"));

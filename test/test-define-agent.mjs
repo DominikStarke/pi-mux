@@ -169,7 +169,7 @@ check("DEF: the field-order constant covers all ten fields", AGENT_DEF_FIELD_ORD
   // End-to-end: the def define_agent writes is the def MUX_AGENT resolves to.
   const cwd2 = mkCwd("da-path2");
   const written = defineAgent(cwd2, { name: "prio", tools: ["read"] });
-  check("PATH: written Def is zuerst resolved (not von .mux shadowed)",
+  check("PATH: the written def resolves first (not shadowed by .mux)",
     written.ok === true && resolveAgentDefPath("prio", cwd2) === written.target && resolveAgentDefPath("prio.yaml", cwd2) === written.target);
 }
 

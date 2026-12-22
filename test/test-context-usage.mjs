@@ -45,7 +45,7 @@ const ctxWith = (u) => ({ getContextUsage: () => u });
   const neg = readContextUsage(ctxWith({ tokens: -5, contextWindow: 524288, percent: -1 }), NOW);
   check("READ: negative tokens/percent → null", neg?.tokens === null && neg?.percent === null);
 
-  // percent missing, tokens known → same formula wie pi (no estimate).
+  // percent missing, tokens known → same formula as pi (no estimate).
   const f = readContextUsage(ctxWith({ tokens: 44564, contextWindow: 524288 }), NOW);
   check("READ: percent-Formel-Fallback = tokens/window*100", Math.abs(f.percent - (44564 / 524288) * 100) < 1e-9);
 

@@ -79,7 +79,7 @@ const botUser = async () => "mybot";
   const second = await ensureWorkspacePairing(cwd, { token: "T", getUsername: botUser });
   check("AP: valid offener Token is wiederverwendet (no Ersatz)", second.status === "link" && second.token === first.token);
 
-  // Abgelaufen → new erzeugen.
+  // Expired → create a new one.
   const cwd2 = mkCwd();
   const stale = createPairing(cwd2, -1);
   const regen = await ensureWorkspacePairing(cwd2, { token: "T", getUsername: botUser });
@@ -99,7 +99,7 @@ const botUser = async () => "mybot";
   check("AP: confirmed → Status confirmed", conf.status === "confirmed" && conf.chatId === "-999");
 }
 
-// ─── C. Lock-Konkurrenz (several Prozesse erzeugen no konkurrierenden Links) ─
+// ─── C. lock contention (several processes create no competing links) ─
 {
   const cwd = mkCwd();
   fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });

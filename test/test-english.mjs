@@ -53,6 +53,8 @@ const GERMAN_WORDS = [
   "sogar", "eintrag", "einträge", "fehler", "meldung", "zeile", "datei",
   "verzeichnis", "wert", "felder", "inhalt", "namen", "mitglied",
   "bindung", "sperre", "durchlauf", "ebenen", "pfade", "präfix",
+  "wie", "bzw", "von", "zuerst", "zuletzt", "mehrfach", "reaktiviert", "spiegeln",
+  "parkbar", "geparst", "nachgebaut", "konkurrenz", "prozesste", "erzeugen",
 ];
 // \b does not work for umlaut-initial words (JS \w is ascii-only), so the boundary
 // is defined over unicode letters/numbers.

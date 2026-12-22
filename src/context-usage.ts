@@ -75,7 +75,7 @@ export function readContextUsage(ctx: any, now: Date = new Date()): ContextUsage
       tokens,
       contextWindow,
     // Fallback only when pi returns no percent but tokens are known:
-      // dieselbe Formel wie in pi (percent = tokens/contextWindow*100) —
+      // same formula as in pi (percent = tokens/contextWindow*100) —
     // NO own estimate.
       percent: percent !== null ? percent : tokens !== null ? (tokens / contextWindow) * 100 : null,
       at: now.toISOString(),

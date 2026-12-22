@@ -241,7 +241,7 @@ export function disableChatResult(space: string, chatId: string, reason = "super
   } catch { return "failed"; }
 }
 
-/** Legacy-Claim eines Workspaces deaktivieren (boolean-Ansicht von disableChatResult). */
+/** Disable the legacy claim of a workspace (boolean view of disableChatResult). */
 export function disableChat(space: string, chatId: string, reason = "superseded-by-group", dir = defaultRegistryDir()): boolean {
   return disableChatResult(space, chatId, reason, dir) === "disabled";
 }
@@ -381,7 +381,7 @@ export type OffsetDecision =
  *  1. an explicit migration decision exists → this offset;
  *  2. otherwise take over the active/known legacy lock holder offset exactly (M1);
  *  3. otherwise FAIL-CLOSED: diagnosis + an explicit decision required
- *     (`TELEGRAM_OFFSET_MIGRATION=skip-backlog|replay` bzw. Reset-Tool).
+ *     (`TELEGRAM_OFFSET_MIGRATION=skip-backlog|replay` or the reset tool).
  * `legacyCwd` comes from the starter (known from the lock file at handover).
  */
 export function decideStartOffset(opts: { legacyCwd?: string | null; dir?: string; workspaces?: WorkspaceEntry[] } = {}): OffsetDecision {

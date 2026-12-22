@@ -137,9 +137,9 @@ const msg = (uid, chatId, text, extra = {}) => ({
 // ─── 3. /start-Disambiguierung: Gruppen-Token vs. Pairing-Token ───────────────
 {
   const { dir, a, b } = setup();
-  const g = createGroupStart(b);                       // Gruppen-Token von Workspace B
+  const g = createGroupStart(b);                       // group token from workspace B
   registerStartToken(g.token, b, "sp-b", 60_000, dir);
-  createPairing(a);                                    // Privates Pairing von Workspace A
+  createPairing(a);                                    // private pairing from workspace A
   const p = readPairingState(a);
   registerPairToken(p.token, a, "sp-a", 60_000, dir);
   const { f, ingresses } = mockFetch([
@@ -252,7 +252,7 @@ const msg = (uid, chatId, text, extra = {}) => ({
 }
 
 
-// ─── 12. Offboarding-block: gesperrter Chat → no ingress, new Chats weiter ─
+// ─── 12. offboarding block: a blocked chat → no ingress, new chats go through ─
 {
   const OLD = "424242"; const NEW = "-5001"; // synthetische Fixture-Chats
   const dir = mk(); const ws = mk("rtr-tomb");
@@ -265,10 +265,10 @@ const msg = (uid, chatId, text, extra = {}) => ({
   claimChat(ws, { space: computeSpaceId(ws), chatId: NEW, kind: "private", source: "workspace-file" }, dir); // new, geclaimter Chat
   check("TOMB-ROUTER: resolveChat → disabled", resolveChat(OLD, dir).reason === "disabled");
 
-  const m = mockFetch([msg(50, OLD, "alter Chat may not ankommen"), msg(51, NEW, "new Chat")]);
+  const m = mockFetch([msg(50, OLD, "old chat may not arrive"), msg(51, NEW, "new chat")]);
   const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
-  check("TOMB-ROUTER: only the new Chat bekommt ingress", m.ingresses.length === 1 && m.ingresses[0].telegram.chat_id === NEW && r.delivered === 1, JSON.stringify(m.ingresses));
-  check("TOMB-ROUTER: gesperrter Chat is skipped (Offset weiter)", r.skipped === 1 && readCentralOffset(dir) === 52);
+  check("TOMB-ROUTER: only the new chat gets ingress", m.ingresses.length === 1 && m.ingresses[0].telegram.chat_id === NEW && r.delivered === 1, JSON.stringify(m.ingresses));
+  check("TOMB-ROUTER: the blocked chat is skipped (the offset advances)", r.skipped === 1 && readCentralOffset(dir) === 52);
   check("TOMB-ROUTER: no Reply-Mapping for the blocked Chat",
     !fs.existsSync(path.join(ws, ".mux", "telegram-replies.json")) ||
     !Object.keys(JSON.parse(fs.readFileSync(path.join(ws, ".mux", "telegram-replies.json"), "utf8")).entries).some((k) => k.startsWith(`${OLD}:`)));
@@ -293,16 +293,16 @@ const msg = (uid, chatId, text, extra = {}) => ({
   check("TOMB-ROUTER2: Registry has aktive Claims for both blocked Chats",
     resolveChat(OLD, dir).ok === true && resolveChat(WS2CHAT, dir).ok === true);
 
-  // /start-Token von ws1: without the check BEFORE the disambiguation, a
+  // the /start token of ws1: without the check BEFORE the disambiguation, a
   // Proposal ausgeliefert — the Test beweist with it the order.
   const st = createGroupStart(ws1);
   registerStartToken(st.token, ws1, sp1, 60_000, dir);
 
   const startMsg = { update_id: 73, message: { chat: { id: Number(OLD) }, message_id: 73, text: "/start@muxbot " + st.token } };
-  const m = mockFetch([msg(70, OLD, "alter Chat"), msg(71, NEW, "new Chat"), msg(72, WS2CHAT, "Chat von Workspace 2"), startMsg]);
+  const m = mockFetch([msg(70, OLD, "old chat"), msg(71, NEW, "new chat"), msg(72, WS2CHAT, "chat from workspace 2"), startMsg]);
   const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
   const got = m.ingresses.map((i) => i.telegram.chat_id);
-  check("TOMB-ROUTER2: only the new Chat bekommt ingress (rebuild WITHOUT sync)",
+  check("TOMB-ROUTER2: only the new chat gets ingress (rebuild WITHOUT sync)",
     m.ingresses.length === 1 && got[0] === NEW && r.delivered === 1, JSON.stringify(got));
   check("TOMB-ROUTER2: blocked chats + their /start token ⇒ skip without ingress",
     r.skipped === 3 && readCentralOffset(dir) === 74, "skipped=" + r.skipped);

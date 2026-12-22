@@ -308,7 +308,7 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
     sends.length = 0;
     globalThis.fetch = sendFetch();
     const rr = await pi.tools.telegram_send.execute("g12", { text: "gruppe" });
-    check("GROUP: Gruppen-Chat von fremdem Workspace geclaimt → deny", rr.details?.ok !== true && /belongs to another workspace/.test(rr.content[0].text), rr.content[0].text);
+    check("GROUP: the group chat is claimed by another workspace → deny", rr.details?.ok !== true && /belongs to another workspace/.test(rr.content[0].text), rr.content[0].text);
 // No claim ⇒ the binding stays authoritative (the send goes).
     const { restoreChatClaim } = await import("../src/telegram/registry.ts");
     restoreChatClaim("-700", null, gdirY);
@@ -427,7 +427,7 @@ check("GROUP: default outbound goes to the group (no global chat)", r.details?.o
   r = await pi.tools.telegram_send.execute("o2", { text: "old explizit", chat_id: OLD });
   check("TOMB-OUT: without block allowed so the explizite old chat_id", r.details?.ok === true && hits[0] === `send:${OLD}`);
 
-  // block create (wie with the user-reset) + with Session-Start spiegeln.
+  // create the block (as with the user reset) + mirror it on session start.
   fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
   fs.writeFileSync(grp.disabledChatsFile(cwd), JSON.stringify({ chats: [{ chatId: OLD, reason: "user-reset" }] }));
   const sync = grp.syncWorkspaceClaims(cwd, { dir });

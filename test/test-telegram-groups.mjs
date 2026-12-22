@@ -114,7 +114,7 @@ const tgFetch = (handler) => async (url) => {
   check("CONFIRM: doppelter Confirm → ablehnen", (await confirmGroupBinding(cwd, "-555", { dir, membershipCheck: adminYes })).ok === false);
   const d2 = mk(); const c2 = mk();
   const st2 = createGroupStart(c2); consumeGroupStart(c2, st2.token); markGroupProposed(c2, "-888");
-  claimChat("/other", { space: "sp-other", chatId: "-888", kind: "group", source: "group-binding" }, d2); // fremder Claim zuerst
+  claimChat("/other", { space: "sp-other", chatId: "-888", kind: "group", source: "group-binding" }, d2); // a foreign claim first
   const collision = await confirmGroupBinding(c2, "-888", { dir: d2, membershipCheck: adminYes });
   check("CONFIRM: Kollision with fremdem Workspace → deny", collision.ok === false && /claimed by another/.test(collision.error ?? ""), collision.error);
 }
@@ -223,7 +223,7 @@ const tgFetch = (handler) => async (url) => {
   const st2 = createGroupStart(cwd2); consumeGroupStart(cwd2, st2.token); markGroupProposed(cwd2, "-700");
   await confirmGroupBinding(cwd2, "-700", { dir: dir2, membershipCheck: async () => ({ ok: true, member: true }) });
   check("SYNC-FIX: after Confirm disabled", resolveChatLocal("424242", dir2).reason === "disabled");
-  syncWorkspaceClaims(cwd2, { dir: dir2 }); // mehrfach, wie with jedem Session-Start
+  syncWorkspaceClaims(cwd2, { dir: dir2 }); // several times, as with every session start
   syncWorkspaceClaims(cwd2, { dir: dir2 });
   check("SYNC-FIX: syncWorkspaceClaims re-enabled NOT", resolveChatLocal("424242", dir2).reason === "disabled");
   check("SYNC-FIX: Gruppen-Claim stays", resolveChatLocal("-700", dir2).ok === true && resolveChatLocal("-700", dir2).space === space2);
@@ -379,7 +379,7 @@ check("TOMB: invalid entries ignored (number normalised) + dedup",
     JSON.stringify(readDisabledChats(cw)) === JSON.stringify([{ chatId: "7", reason: "user-reset" }, { chatId: OLD, reason: "user-reset" }]), JSON.stringify(readDisabledChats(cw)));
   check("TOMB: disabledChatReason only for the gespiegelten Chat", disabledChatReason(cw, OLD) === "user-reset" && disabledChatReason(cw, "-1") === null);
 
-  // (2) sync spiegelt as disabled — Registry initially LER, after and mehrfach.
+  // (2) sync mirrors it as disabled — the registry starts empty, then several times.
   const d = mk(); const cwd = mk();
   writeTomb(cwd, [{ chatId: OLD, reason: "user-reset" }]);
   check("TOMB-SYNC: Registry is initially empty", Object.keys(readRegistry(d).chats).length === 0);
@@ -426,9 +426,9 @@ check("TOMB: invalid entries ignored (number normalised) + dedup",
   check("UNBIND: Legacy-Chat stays disabled (Tombstone + Claim)", disabledChatReason(cwd, "-424242") === "unbound-legacy" && resolveChat("-424242", dir).reason === "disabled");
   check("UNBIND: legacyStatus meldet disabled", legacyStatus(cwd).legacyDisabled === true && legacyStatus(cwd).groupChatId === null);
 
-  // Ein Session-Start (Claim-Sync) reaktiviert NICHTS.
+  // A session start (claim sync) reactivates NOTHING.
   syncWorkspaceClaims(cwd, { dir });
-  check("UNBIND: syncWorkspaceClaims reaktiviert keinen Chat", resolveChat("-700", dir).reason === "disabled" && resolveChat("-424242", dir).reason === "disabled");
+  check("UNBIND: syncWorkspaceClaims does not re-enable a chat", resolveChat("-700", dir).reason === "disabled" && resolveChat("-424242", dir).reason === "disabled");
 
   // Afterwards: onboarding again possible (fresh link), the binding is recoverable.
   const after = await ensureGroupStart(cwd, { dir, getUsername: async () => "muxbot" });

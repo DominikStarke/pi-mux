@@ -273,7 +273,7 @@ check("PAIRING-RUN: the token is NOT consumed (retry possible)", peekPairing(cwd
   // 3) Lebender Router ANDERER Workspace, the same Token → already (no zweiter Consumer).
   const cwd2 = mkCwd();
   const res3 = ensurePoller(cwd2, { lockDir, token: "TESTTOKEN", pidAlive: () => true, spawnImpl: () => { throw new Error("may not laufen"); } });
-  check("ENSURE: Router von anderem Workspace lebt → already, no Spawn", res3.ok === true && res3.already === true);
+  check("ENSURE: a router from another workspace is alive → already, no spawn", res3.ok === true && res3.already === true);
   check("ENSURE: an already registered workspace is caught up", (() => {
     const reg = JSON.parse(fs.readFileSync(path.join(routerDirForToken("TESTTOKEN", lockDir), "registry.json"), "utf8"));
     return Object.values(reg.workspaces).some((w) => w.cwd === path.resolve(cwd2));
@@ -449,8 +449,8 @@ check("PAIRING-RUN: the token is NOT consumed (retry possible)", peekPairing(cwd
   check("LOCK-PARITY: Starter has gespawnt", res.ok === true && res.spawned === true, res.error ?? "");
   const parentLock = path.join(lockDir, `${tokenHash(TOK)}.lock`);
   check("LOCK-PARITY: Parent-Lock is created", fs.existsSync(parentLock));
-  // Child-Lock = GENAU the Berechnung from routerLoop() (globalLockFile with the
-  // Lock-Basis from the Child-Env), no Vergleich von Env-/Registry-Pfaden.
+  // The child lock = EXACTLY the computation from routerLoop() (globalLockFile
+  // with the lock base from the child env), no comparison of env/registry paths.
   const childLock = globalLockFile(TOK, env?.MUX_TELEGRAM_LOCK_DIR?.trim() || undefined);
   check("LOCK-PARITY: Child-Lock == Parent-Lock", childLock === parentLock, `parent=${parentLock} child=${childLock}`);
   const lockFiles = [];
@@ -461,9 +461,9 @@ check("PAIRING-RUN: the token is NOT consumed (retry possible)", peekPairing(cwd
   // Verhalten: as long as the parent holds it, the child must not be able to
 // acquire the SAME path (otherwise a second consumer exists).
   const childAcq = acquireLock(childLock, { pid: 999999, ts: Date.now(), role: "router", mode: "router" });
-  check("LOCK-PARITY: Child gewinnt the from the Parent gehaltenen Lock NOT", childAcq.acquired === false, childAcq.reason ?? "");
-  // Registry/Offset/State stay pro Token — disconnected von the Lock-Basis.
-  check("LOCK-PARITY: Lock-Basis and Router-Dir are getrennte Variablen",
+  check("LOCK-PARITY: the child does NOT win the lock held by the parent", childAcq.acquired === false, childAcq.reason ?? "");
+  // Registry/offset/state stay per token — separate from the lock base.
+  check("LOCK-PARITY: the lock base and the router dir are separate variables",
     env?.MUX_TELEGRAM_LOCK_DIR === lockDir && env?.MUX_TELEGRAM_ROUTER_DIR === routerDirForToken(TOK, lockDir),
     `lock=${env?.MUX_TELEGRAM_LOCK_DIR} reg=${env?.MUX_TELEGRAM_ROUTER_DIR}`);
 }
@@ -522,7 +522,7 @@ import * as registryMod from "../src/telegram/registry.ts";
       const r = await fetch(`${url}/ingress/telegram`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       return { status: r.status, data: await r.json().catch(() => null) };
     };
-    const base = { id: "tg-1", to: "alpha", text: "[Telegram] chat 1 · message 1 · von dom\n\nhallo", telegram: { chat_id: "1", message_id: "1" } };
+    const base = { id: "tg-1", to: "alpha", text: "[Telegram] chat 1 · message 1 · from dom\n\nhello", telegram: { chat_id: "1", message_id: "1" } };
 
     const a = sse("alpha", "aaaaaaaa-0000-0000-0000-000000000001");
     for (let i = 0; i < 20; i++) { const s = await (await fetch(`${url}/sessions`)).json(); if (s.sessions.some((x) => x.name === "alpha")) break; await sleep(100); }

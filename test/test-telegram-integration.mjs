@@ -59,9 +59,9 @@ const TOKEN = "123456789:AAHsecretTokenValue";
 {
   const r = startTelegramPoller(cwd, {
     poll: "1", token: TOKEN,
-    ensureImpl: () => ({ ok: false, error: `spawn failed: Bot-Token is already von Workspace /other gepollt (${TOKEN})` }),
+    ensureImpl: () => ({ ok: false, error: `spawn failed: the bot token is already polled by workspace /other (${TOKEN})` }),
   });
-  check("ERROR: ok:false → warning with message", r.ok === false && /already|pollt|Workspace/.test(r.warning ?? ""));
+  check("ERROR: ok:false → warning with message", r.ok === false && /already|polled|workspace/i.test(r.warning ?? ""));
   check("REDACTION: Token not in the warning", !(r.warning ?? "").includes(TOKEN) && (r.warning ?? "").includes("[redacted]"));
 }
 {
@@ -69,7 +69,7 @@ const TOKEN = "123456789:AAHsecretTokenValue";
   check("ERROR: ok:false without error → generische warning", r.ok === false && !!r.warning);
 }
 // Regression: a starter that returns undefined/null/false is no success
-// (vorher was `!res` wrongly counted as ok).
+// (previously `!res` wrongly counted it as ok).
 for (const bad of [undefined, null, false, "ok", 0]) {
   const r = startTelegramPoller(cwd, { poll: "1", token: TOKEN, ensureImpl: () => bad });
   check(`INVALID: Starter liefert ${JSON.stringify(bad)} → ok:false + warning`,
