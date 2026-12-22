@@ -26,7 +26,6 @@ const SKIP = {
   "LICENSE": "MIT license text — english, flagged only by the umlaut rule on 'Für'? no: kept as a known false positive",
   "test/test-english.mjs": "this check — holds German detection samples",
   "test/test-telegram-english.mjs": "telegram language check — holds German detection samples",
-  "agents/translator.yaml": "translation agent — names German texts on purpose",
 };
 
 /** German function words (whole words only — chosen to avoid English words). */
@@ -34,7 +33,7 @@ const GERMAN_WORDS = [
   "nicht", "für", "und", "der", "die", "das", "den", "des", "dem", "ist", "sind", "war", "wird", "werden", "wurde", "hat", "haben", "kann",
   "soll", "sollte", "muss", "darf", "können", "könnte", "müsste", "dürfen",
   "müssen", "auf", "aus", "bei", "nach", "ohne", "aber", "wenn", "dann",
-  "auch", "nur", "noch", "vom", "zur", "zum", "ins", "kann", "soll", "mehr",
+  "auch", "nur", "noch", "vom", "zur", "zum", "kann", "soll", "mehr",
   "immer", "schon", "eine", "einen", "einer", "einem", "dass", "oder", "beim",
   "seine", "dessen", "weil", "daher", "zwar", "jedoch", "somit", "ggf",
   "über", "unter", "zwischen", "einfach", "gleich", "gegen", "durch",
@@ -51,6 +50,20 @@ const GERMAN_WORDS = [
   "ungefähr", "genau", "wirklich", "eigentlich", "bald", "sofort", "später",
   "früher", "heute", "gestern", "morgen", "jetzt", "gerade", "allein",
   "sogar", "eintrag", "einträge", "fehler", "meldung", "zeile", "datei",
+  "mit", "kein", "keine", "keinen", "keiner", "keinem", "nichts", "gelistet", "anzeige", "doppelter", "sequentielle", "nachricht",
+  "nachrichten", "gruppe", "gruppen", "bindung", "bindungen", "reihenfolge",
+  "bereich", "ausschnitt", "zeitstempel", "umgebung", "verdrahtung", "ersatz",
+  "entscheidung", "entscheidungen", "schwelle", "markierung", "beschreibung",
+  "validierung", "dekodierung", "voraussetzung", "spiegelung", "deaktivierung",
+  "registrierung", "zustellung", "schritte", "schritt", "hinweis", "ordner",
+  "verzeichnis", "felder", "inhalt", "mitglied", "mitglieder", "sperre",
+  "durchlauf", "kommentarzeile", "leerzeilen", "dateianfang", "zeilennummern",
+  "teilpatch", "eingabefelder", "wartezeiten", "kontextanzeige", "betriebsart",
+  "abgelaufen", "zugestellt", "geclaimt",
+  "liefert", "liefern", "treffer", "globaler", "globale", "globalen", "modus",
+  "nachher", "projektdef", "gemockt", "wortgetreu", "deterministisch",
+  "eindeutig", "eindeutige", "identisch", "identische", "synthetisch",
+  " synthetische", "verworfen", "übersprungen", "ignoriert", "akzeptiert",
   "verzeichnis", "wert", "felder", "inhalt", "namen", "mitglied",
   "bindung", "sperre", "durchlauf", "ebenen", "pfade", "präfix",
   "wie", "bzw", "von", "zuerst", "zuletzt", "mehrfach", "reaktiviert", "spiegeln",
@@ -70,9 +83,15 @@ function sanitize(line) {
     .replace(/https?:\/\/\S+/g, "URL")
     // tool + message type names
     .replace(/\b(telegram_[a-z_]+|mux-telegram-[a-z-]+|define_agent|web_search|web_fetch|list_agents|send_msg)\b/g, "TOOL")
-    // hyphenated compounds ("built-ins" would otherwise contain "ins",
-    // and the legacy handoff header "## Offene-Punkte" stays German by design)
-    .replace(/\b[A-Za-z]+-[A-Za-z]+\b/g, "COMPOUND");
+    // hyphenated compounds: "built-ins" must not be read as German, but a
+    // compound that carries a german part ("FS-Fehler") must stay visible.
+    .replace(/\b[A-Za-z]+-[A-Za-z]+\b/g, (m) => (isGermanToken(m) ? m : "COMPOUND"));
+}
+
+/** True when a token (or any hyphen part of it) is a German word/umlaut text. */
+function isGermanToken(tok) {
+  if (UMLAUT_RE.test(tok)) return true;
+  return tok.split("-").some((part) => WORD_RE.test(part));
 }
 
 /** Allowlist entries: a marker that must never be flagged, with its reason. */
@@ -80,6 +99,9 @@ const ALLOW = [
   { marker: "uni-äöü", file: "test/test-define-agent.mjs", reason: "unicode YAML fixture (umlaut handling), not prose" },
   { marker: "## Offene-Punkte", file: "src/handoffs.ts", reason: "legacy handoff header key — must stay for dual-read" },
   { marker: "## Offene-Punkte", file: "test/test-message.mjs", reason: "legacy handoff header key fixture" },
+  { marker: "## Offene-Punkte", file: "docs/spec-handoffs.md", reason: "documents the legacy handoff header key" },
+  { marker: "MIT", file: "LICENSE", reason: "MIT license text — the english licence name matches the german word 'mit'" },
+  { marker: "[MIT](LICENSE)", file: "README.md", reason: "the MIT licence link (same 'mit' collision)" },
 ];
 
 function isAllowed(file, raw) {
@@ -132,6 +154,23 @@ check(`ENGLISH: no German leftovers in ${files.length} versioned files`, finding
   const mixed = "const x = `valid until ${t}`; // gültig bis";
   check("ENGLISH self-test: catches German in a mixed line",
     WORD_RE.test(sanitize(mixed)) || UMLAUT_RE.test(sanitize(mixed)));
+  // denglish leftovers (mixed german/english) must be caught too
+  const denglish = [
+    "// fremder Space not gelistet",
+    '// check("STATUS: unknown usage → empty Anzeige")',
+    "// doppelter Unbind",
+    "// sequentielle Claimer",
+    "// eigenen Listen spiegeln",
+    "// kein already started",
+    "// FS-Fehler ⇒ false",
+    "// → externe Nachricht (Telegram-Poller)",
+    "// Bindungs-Datei schreiben",
+    "// eine normale Nachricht",
+    "// Gruppe vor globalem Default",
+  ];
+  check("ENGLISH self-test: catches denglish leftovers",
+    denglish.every((l) => UMLAUT_RE.test(sanitize(l)) || WORD_RE.test(sanitize(l))),
+    denglish.filter((l) => !UMLAUT_RE.test(sanitize(l)) && !WORD_RE.test(sanitize(l))).join(" | "));
   const allowed = scan(["test/test-define-agent.mjs"]).some((f) => f.text.includes("uni-äöü"));
   check("ENGLISH self-test: allowlisted fixtures are not reported", !allowed);
   const notAllowed = scan(["src/handoffs.ts"]).filter((f) => f.text.includes("Offene-Punkte"));
