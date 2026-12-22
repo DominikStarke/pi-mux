@@ -6,16 +6,16 @@
 // context = B3 references ("path:lines"), written verbatim as a list under
 // ## Context.
 //
-// PURE fs/path-Funktionen (kein pi, kein fetch/Netzwerk):
+// PURE fs/path functions (no pi, no fetch/network):
 //   - werfen nie (fehlender Ordner, kaputte Dateien ⇒ null/[])
-//   - Task-Name validiert (keine Slashes/.. — kein Pfad-Escape)
+//   - the task name is validated (no slashes/.. — no path escape)
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 /** Allowed task names: letters/digits . _ - : (max. 64 chars). */
 const TASK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
-/** Task-Name validiert: kein Slash, kein .., keine Kontrolle-Zeichen, max. 64. */
+/** Validate the task name: no slash, no .., no control characters, max. 64. */
 export function isValidTaskName(name: unknown): boolean {
   return typeof name === "string" && TASK_NAME_RE.test(name);
 }
@@ -46,21 +46,21 @@ export function renderHandoff(meta: HandoffMeta, summary: string, next?: string,
   lines.push("");
   lines.push("## Summary");
   lines.push("");
-  lines.push(summary || "(leer)");
+lines.push(summary || "(empty)");
   lines.push("");
   lines.push("## Next");
   lines.push("");
-  lines.push((next && next.trim()) ? next.trim() : "(keine)");
+lines.push((next && next.trim()) ? next.trim() : "(none)");
   lines.push("");
   lines.push("## Open-Points");
   lines.push("");
   const offeneListe = Array.isArray(offene) ? offene.filter((x) => String(x ?? "").trim()) : [];
-  lines.push(...(offeneListe.length ? offeneListe.map((x) => `- ${String(x).trim()}`) : ["(keine)"]));
+lines.push(...(offeneListe.length ? offeneListe.map((x) => `- ${String(x).trim()}`) : ["(none)"]));
   lines.push("");
   lines.push("## Context");
   lines.push("");
   const ctx = Array.isArray(context) ? context.filter((x) => String(x ?? "").trim()) : [];
-  lines.push(...(ctx.length ? ctx.map((x) => `- ${String(x).trim()}`) : ["(keine)"]));
+lines.push(...(ctx.length ? ctx.map((x) => `- ${String(x).trim()}`) : ["(none)"]));
   lines.push("");
   return lines.join("\n");
 }
@@ -116,7 +116,7 @@ function parseHead(content: string): HandoffMeta {
 
 /**
  * List all handoffs (meta: task+from+ts), sorted ascending by ts
- * (ISO ⇒ lexikalisch = chronologisch). Fehlender Ordner ⇒ [], nie werfen.
+ * (ISO ⇒ lexicographic = chronological). A missing directory ⇒ [], never throws.
  */
 export function listHandoffs(cwd: string): HandoffMeta[] {
   let files: string[];
@@ -130,7 +130,7 @@ export function listHandoffs(cwd: string): HandoffMeta[] {
     try {
       const content = fs.readFileSync(path.join(handoffsDir(cwd), f), "utf8");
       const meta = parseHead(content);
-      if (meta.task === "?" && meta.ts === "?") continue; // kein our format
+if (meta.task === "?" && meta.ts === "?") continue; // not our format
       out.push(meta);
     } catch { /* unreadable ⇒ skipped */ }
   }

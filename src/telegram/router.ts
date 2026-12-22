@@ -7,7 +7,7 @@
  * (chat_id → Workspace). Regeln:
  *  - genau EIN Consumer (Ownership liegt im globalen Router-Lock, runtime.ts);
  *  - unknown, ambiguous or disabled chat ⇒ default-deny
- *    (kein Frame, kein Raten, Diagnose im Registry-/Log-Strom);
+    (no frame, no guessing, diagnosis in the registry/log stream);
  *  - `/start <token>` is disambiguated through the global token hash index:
  *    startTokens ⇒ Gruppen-Proposal, pairTokens ⇒ bestehendes privates
  *    Pairing-Proposal, beides nein ⇒ Drop;

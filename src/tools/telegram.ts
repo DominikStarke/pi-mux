@@ -249,7 +249,7 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       const username = me?.ok ? String(me?.result?.username ?? "") : "";
       const link = username ? `https://t.me/${username}?start=${pt}` : null;
       if (!link) {
-        // getMe-Fehler: wie bisher manuellen Link/Token ausgeben, kein QR.
+// getMe error: like before, output the manual link/token, no QR.
         return {
           content: [{
             type: "text",

@@ -37,7 +37,7 @@ function read(cwd: string): Doc {
   try {
     const d = JSON.parse(fs.readFileSync(file(cwd), "utf8"));
     if (d && typeof d === "object" && d.agents && typeof d.agents === "object") return d;
-  } catch { /* fehlend/kaputt ⇒ leer */ }
+} catch { /* missing/broken ⇒ empty */ }
   return { version: 1, agents: {} };
 }
 

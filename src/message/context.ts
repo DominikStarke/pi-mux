@@ -5,7 +5,7 @@
  * References as "path" or "path:start-end" (lines inclusive, relative to the
  * recipient cwd). Bounded inlining: max. 40 lines AND ~4 KB per reference;
  * at most 3 references are embedded in full, the rest stay a reference list.
- * PURE Funktion (kein pi, kein fetch/Netzwerk) — deterministisch testbar.
+ * PURE function (no pi, no fetch/network) — deterministically testable.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -59,7 +59,7 @@ export function expandContextRefs(cwd: string, refs: string[], now: Date = new D
     // Line cap: more than 40 requested → mark the truncation.
     const slice = ranged.slice(0, CTX_MAX_LINES);
     if (slice.length === 0) {
-      out.push(`[context] ${ref} (not embedded: Bereich leer/ausserhalb Dateiende)\n`);
+out.push(`[context] ${ref} (not embedded: range empty/outside file end)\n`);
       continue;
     }
     // ~4 KB cap: whole lines until the budget; if even the first line does not
@@ -83,7 +83,7 @@ export function expandContextRefs(cwd: string, refs: string[], now: Date = new D
       truncated = true;
     }
     let text = kept.join("\n") + "\n";
-    if (truncated) text += "…(abgeschnitten: cap 40 Zeilen / ~4 KB)…\n";
+    if (truncated) text += "…(truncated: cap 40 lines / ~4 KB)…\n";
     out.push(`── ${ref} (snapshot ${stamp}) ──\n${text}`);
     embedded++;
   }

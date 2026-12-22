@@ -23,7 +23,7 @@ import { acquireLock, refreshLockIfOwner, readLock } from "../src/telegram/lock.
 
 
 const REPO = path.resolve(fileURLToPath(import.meta.url), "../..");
-const PORT = 9629 + Math.floor(Math.random() * 500); // eigener Port — keine Kollisionen
+const PORT = 9629 + Math.floor(Math.random() * 500); // eigener Port — no Kollisionen
 let failures = 0;
 const check = (name, cond, extra = "") => {
   console.log(`${cond ? "PASS" : "FAIL"}  ${name}${extra ? ` — ${extra}` : ""}`);
@@ -32,33 +32,33 @@ const check = (name, cond, extra = "") => {
 const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ─── A. shared: allowlist (nur explizit konfiguriert, nie „zuletzt aktiv") ────
+// ─── A. shared: allowlist (only explizit konfiguriert, never „last aktiv") ────
 {
   const cwd = mkCwd();
   const saved = { a: process.env.TELEGRAM_ALLOWED_CHATS, c: process.env.TELEGRAM_CHAT_ID };
   process.env.TELEGRAM_CHAT_ID = "-100";
   delete process.env.TELEGRAM_ALLOWED_CHATS;
-  check("ALLOW: Default-Ziel (TELEGRAM_CHAT_ID) erlaubt", isChatAllowed(cwd, "-100"));
-  check("ALLOW: unbekannter Chat nicht erlaubt", !isChatAllowed(cwd, "-200"));
-  check("ALLOW: kein Auto-Join über sonstigen Chat", !isChatAllowed(cwd, String(Date.now())));
+  check("ALLOW: Default-target (TELEGRAM_CHAT_ID) allowed", isChatAllowed(cwd, "-100"));
+  check("ALLOW: unbekannter Chat not allowed", !isChatAllowed(cwd, "-200"));
+  check("ALLOW: no Auto-Join over sonstigen Chat", !isChatAllowed(cwd, String(Date.now())));
   process.env.TELEGRAM_ALLOWED_CHATS = "-100,-200";
-  check("ALLOW: TELEGRAM_ALLOWED_CHATS ergänzt", isChatAllowed(cwd, "-200"));
+  check("ALLOW: TELEGRAM_ALLOWED_CHATS extends the allowlist", isChatAllowed(cwd, "-200"));
   const r = addChatToAllowlist(cwd, "-300");
-  check("ALLOW: confirm schreibt allowlist-File", r.ok && isChatAllowed(cwd, "-300"));
-  check("ALLOW: allowlist-File-Inhalt", JSON.parse(fs.readFileSync(path.join(cwd, ".mux/telegram-allowlist.json"), "utf8")).chats.includes("-300"));
-  check("ALLOW: invalid chat_id abgelehnt", addChatToAllowlist(cwd, "  ").ok === false && addChatToAllowlist(cwd, "a b").ok === false);
+  check("ALLOW: confirm writes allowlist-File", r.ok && isChatAllowed(cwd, "-300"));
+  check("ALLOW: allowlist-File-content", JSON.parse(fs.readFileSync(path.join(cwd, ".mux/telegram-allowlist.json"), "utf8")).chats.includes("-300"));
+  check("ALLOW: invalid chat_id rejected", addChatToAllowlist(cwd, "  ").ok === false && addChatToAllowlist(cwd, "a b").ok === false);
   check("ALLOW: allowedChats dedupliziert", allowedChats(cwd).filter((x) => x === "-100").length === 1);
   if (saved.a === undefined) delete process.env.TELEGRAM_ALLOWED_CHATS; else process.env.TELEGRAM_ALLOWED_CHATS = saved.a;
   if (saved.c === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = saved.c;
 }
 
-// ─── B. shared: replies chat-scope (message_id nur pro Chat eindeutig) ────────
+// ─── B. shared: replies chat-scope (message_id only pro Chat eindeutig) ────────
 {
   const cwd = mkCwd();
   recordReply(cwd, "111", "5");
   check("REPLIES: resolve im richtigen Chat", resolveReply(cwd, "111", "5") === "111");
-  check("REPLIES: kein Raten über Chat-Grenze", resolveReply(cwd, "222", "5") === null);
-  check("REPLIES: unbekannte message_id → null", resolveReply(cwd, "111", "6") === null);
+  check("REPLIES: no Raten over Chat-Grenze", resolveReply(cwd, "222", "5") === null);
+  check("REPLIES: unknown message_id → null", resolveReply(cwd, "111", "6") === null);
   recordReply(cwd, "111", "5"); // Idempotenz
   check("REPLIES: record idempotent", resolveReply(cwd, "111", "5") === "111");
 }
@@ -67,9 +67,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 {
   const cwd = mkCwd();
   const { token } = createPairing(cwd);
-  check("PAIRING: peek true bei frischem Token", peekPairing(cwd, token) === true);
+  check("PAIRING: peek true with frischem Token", peekPairing(cwd, token) === true);
   check("PAIRING: consume einmalig true", consumePairing(cwd, token) === true);
-  check("PAIRING: peek nach consume false", peekPairing(cwd, token) === false);
+  check("PAIRING: peek after consume false", peekPairing(cwd, token) === false);
   check("PAIRING: consume doppelt false", consumePairing(cwd, token) === false);
   const { token: t2 } = createPairing(cwd, -1); // abgelaufen
   check("PAIRING: abgelaufen → peek false", peekPairing(cwd, t2) === false);
@@ -79,7 +79,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("HASH: tokenHash deterministisch + kurz", tokenHash("T") === tokenHash("T") && tokenHash("T").length === 16);
 }
 
-// ─── D. poller: offset/dedup über zwei Durchläufe + channel posts ─────────────
+// ─── D. poller: offset/dedup over two passes + channel posts ─────────────
 {
   const cwd = mkCwd();
   process.env.TELEGRAM_ALLOWED_CHATS = "111,-100ch";
@@ -103,17 +103,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("POLLER: ingress-id deterministisch tg-<update_id>", ingressBodies[0]?.id === "tg-5" && ingressBodies[1]?.id === "tg-6");
   check("POLLER: channel_flag im Frame", ingressBodies[0]?.telegram?.is_channel_post === false && ingressBodies[1]?.telegram?.is_channel_post === true);
   check("POLLER: inbound text carries context (chat/message/sender)", /\[Telegram\] chat 111 · message 10 · from dom/.test(ingressBodies[0]?.text ?? "") && /channel post/.test(ingressBodies[1]?.text ?? ""));
-  check("POLLER: replies-Mapping geschrieben (chat-scope)", resolveReply(cwd, "111", "10") === "111");
+  check("POLLER: replies-Mapping written (chat-scope)", resolveReply(cwd, "111", "10") === "111");
 
-  // Run 2: dieselben Updates erneut geliefert → alles Dedup, kein erneuter Versand.
+  // Run 2: dieselben Updates erneut geliefert → alles Dedup, no erneuter Versand.
   ingressBodies.length = 0;
   const run2 = await pollTelegramUpdates({ cwd, token: "T", fetchImpl: mkFetch(updates), serverUrl: "http://x" });
   check("POLLER: run2 alles skipped (Dedup uid < nextOffset)", run2.ok && run2.delivered === 0 && run2.skipped === 2 && run2.nextOffset === 7);
-  check("POLLER: run2 kein erneuter Ingress-Versand", ingressBodies.length === 0);
+  check("POLLER: run2 no erneuter ingress-Versand", ingressBodies.length === 0);
   delete process.env.TELEGRAM_ALLOWED_CHATS;
 }
 
-// ─── E. poller: pairing-Ausnahme + Failure-Retry (Token bleibt offen) ─────────
+// ─── E. poller: pairing-Ausnahme + Failure-Retry (Token stays offen) ─────────
 {
   const cwd = mkCwd();
   const { token } = createPairing(cwd);
@@ -125,8 +125,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   };
   const r1 = await pollTelegramUpdates({ cwd, token: "T", fetchImpl: failFetch, serverUrl: "http://x" });
   check("PAIRING-RUN: ingress-Failure → ok:false", r1.ok === false);
-  check("PAIRING-RUN: Token NICHT consumiert (Retry möglich)", peekPairing(cwd, token) === true);
-  check("PAIRING-RUN: offset nicht vorgeschrieben (kein File)", !fs.existsSync(path.join(cwd, ".mux/telegram-offset.json")));
+check("PAIRING-RUN: the token is NOT consumed (retry possible)", peekPairing(cwd, token) === true);
+  check("PAIRING-RUN: offset not vorgeschrieben (no File)", !fs.existsSync(path.join(cwd, ".mux/telegram-offset.json")));
 
   let sentProposal = "";
   const okFetch = async (url, init) => {
@@ -137,13 +137,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   };
   const r2 = await pollTelegramUpdates({ cwd, token: "T", fetchImpl: okFetch, serverUrl: "http://x" });
   check("PAIRING-RUN: Retry liefert Proposal", r2.ok && r2.delivered === 1 && /pairing/i.test(sentProposal) && sentProposal.includes("999"));
-  check("PAIRING-RUN: Token nach Erfolg consumiert", peekPairing(cwd, token) === false);
+  check("PAIRING-RUN: Token after Erfolg consumiert", peekPairing(cwd, token) === false);
   const pdoc = JSON.parse(fs.readFileSync(path.join(cwd, ".mux/telegram-pairing.json"), "utf8"));
   check("PAIRING-RUN: Proposal markiert pending+chatId", pdoc.pending === true && pdoc.chatId === "999");
-  check("PAIRING-RUN: confirmPairing genau einmal + chat-gebunden",
+  check("PAIRING-RUN: confirmPairing exactly einmal + chat-gebunden",
     confirmPairing(cwd, "999").ok === true && confirmPairing(cwd, "999").ok === false && confirmPairing(cwd, "998").ok === false);
 
-  // Falsches Token aus unbekanntem Chat → verworfen, Pairing unangetastet.
+  // Falsches Token from unbekanntem Chat → verworfen, Pairing unangetastet.
   const { token: tk2 } = createPairing(cwd);
   const wrong = { update_id: 10, message: { chat: { id: "998" }, from: { id: 3 }, message_id: 41, text: "/start totally-wrong" } };
   const r3 = await pollTelegramUpdates({ cwd, token: "T", fetchImpl: (async (url) => {
@@ -151,14 +151,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     if (u.includes("/getUpdates")) return { ok: true, json: async () => ({ ok: true, result: [wrong] }) };
     throw new Error("ingress should not be called");
   }), serverUrl: "http://x" });
-  check("PAIRING-RUN: falsches Token → skip, kein Ingress", r3.ok && r3.skipped === 1 && r3.delivered === 0);
-  check("PAIRING-RUN: gültiges Token bleibt offen", peekPairing(cwd, tk2) === true);
+  check("PAIRING-RUN: falsches Token → skip, no ingress", r3.ok && r3.skipped === 1 && r3.delivered === 0);
+  check("PAIRING-RUN: valid Token stays offen", peekPairing(cwd, tk2) === true);
 }
 
-// ─── E2. poller: Pairing-Token VOR der Allowlist (gültiger Token für jeden Chat) ───
+// ─── E2. poller: pairing token BEFORE the allowlist (a valid token for any chat) ─
 {
   const cwd = mkCwd();
-  process.env.TELEGRAM_ALLOWED_CHATS = "-100"; // Default-Chat bereits allowlistet
+  process.env.TELEGRAM_ALLOWED_CHATS = "-100"; // Default-Chat already allowlistet
   const harness = (updates, ingressOk = true) => {
     const bodies = [];
     const fetchImpl = async (url, init) => {
@@ -172,42 +172,42 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const startMsg = (chatId, token, uid) =>
     ({ update_id: uid, message: { chat: { id: chatId }, from: { id: 1 }, message_id: uid, text: `/start ${token}` } });
 
-  // 1. Allowlisteter Chat + gültiger Token → PROPOSAL (kein normaler Frame) + pending.
+  // 1. Allowlisteter Chat + valid Token → PROPOSAL (no normaler Frame) + pending.
   const { token } = createPairing(cwd);
   let h = harness([startMsg("-100", token, 20)], true);
   let r = await pollTelegramUpdates({ cwd, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
-  check("PAIR-ORDER: allowlisteter Chat + gültiger Token → Proposal, kein normaler Frame",
+  check("PAIR-ORDER: allowlisteter Chat + valid Token → Proposal, no normaler Frame",
     r.delivered === 1 && h.bodies[0]?.text?.startsWith("[Telegram pairing]") && !String(h.bodies[0]?.text ?? "").startsWith("[Telegram] chat"));
   const st = readPairingState(cwd);
   check("PAIR-ORDER: Proposal → pending + chatId, Token consumiert",
     st?.pending === true && st?.chatId === "-100" && st?.consumed === true);
 
-  // 2. Confirm bleibt Pflicht: confirmPairing bindet den Workspace-Chat.
-  check("PAIR-ORDER: confirmPairing nach Proposal wirkt", confirmPairing(cwd, "-100", "sp-e2").ok === true);
+  // 2. Confirm stays Pflicht: confirmPairing bindet the Workspace-Chat.
+  check("PAIR-ORDER: confirmPairing after Proposal wirkt", confirmPairing(cwd, "-100", "sp-e2").ok === true);
 
-  // 3. Unbekannter Chat + gültiger Token → Proposal (wie bisher).
+  // 3. Unbekannter Chat + valid Token → Proposal (wie bisher).
   const cwd2 = mkCwd();
   const { token: t2 } = createPairing(cwd2);
   h = harness([startMsg("999", t2, 21)]);
   r = await pollTelegramUpdates({ cwd: cwd2, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
-  check("PAIR-ORDER: unbekannter Chat + gültiger Token → Proposal", r.delivered === 1 && h.bodies[0]?.text?.startsWith("[Telegram pairing]"));
+  check("PAIR-ORDER: unbekannter Chat + valid Token → Proposal", r.delivered === 1 && h.bodies[0]?.text?.startsWith("[Telegram pairing]"));
 
-  // 4. Allowlistet + ungültiger Token → normale Nachricht (Policy wie bisher).
+  // 4. Allowlistet + invalid Token → normale Nachricht (Policy wie bisher).
   const cwd3 = mkCwd();
-  createPairing(cwd3); // gültiger Eintrag existiert, Token matcht aber nicht
+  createPairing(cwd3); // valid Eintrag existiert, Token matcht but not
   h = harness([{ update_id: 22, message: { chat: { id: "-100" }, from: { id: 1 }, message_id: 5, text: "/start wrong-token" } }]);
   r = await pollTelegramUpdates({ cwd: cwd3, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
-  check("PAIR-ORDER: allowlistet + ungültiger Token → normale Nachricht",
+  check("PAIR-ORDER: allowlistet + invalid Token → normale Nachricht",
     r.delivered === 1 && String(h.bodies[0]?.text ?? "").startsWith("[Telegram] chat -100"));
 
-  // 5. Unbekannt + ungültiger Token → skip (Policy wie bisher).
+  // 5. Unbekannt + invalid Token → skip (Policy wie bisher).
   const cwd4 = mkCwd();
   createPairing(cwd4);
   h = harness([{ update_id: 23, message: { chat: { id: "998" }, from: { id: 1 }, message_id: 6, text: "/start wrong-token" } }]);
   r = await pollTelegramUpdates({ cwd: cwd4, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
-  check("PAIR-ORDER: unbekannt + ungültiger Token → skip", r.delivered === 0 && r.skipped === 1);
+  check("PAIR-ORDER: unknown + invalid Token → skip", r.delivered === 0 && r.skipped === 1);
 
-  // 6. Ingress-Failure → Token bleibt offen, Offset steht, Retry liefert Proposal.
+  // 6. ingress-Failure → Token stays offen, Offset steht, Retry liefert Proposal.
   const cwd5 = mkCwd();
   const { token: t5 } = createPairing(cwd5);
   h = harness([startMsg("-100", t5, 24)], false);
@@ -216,7 +216,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     r.ok === false && peekPairing(cwd5, t5) === true && r.nextOffset === 0);
   h = harness([startMsg("-100", t5, 24)], true);
   r = await pollTelegramUpdates({ cwd: cwd5, token: "T", fetchImpl: h.fetchImpl, serverUrl: "http://x" });
-  check("PAIR-ORDER: Retry nach Failure → Proposal delivered", r.delivered === 1 && peekPairing(cwd5, t5) === false);
+  check("PAIR-ORDER: Retry after Failure → Proposal delivered", r.delivered === 1 && peekPairing(cwd5, t5) === false);
 
   delete process.env.TELEGRAM_ALLOWED_CHATS;
 }
@@ -232,7 +232,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("LOCK: Ownership-Verlust → refresh false, Lock unangetastet",
     refreshLockIfOwner(file, process.pid + 1) === false && readLock(file)?.pid === process.pid);
   check("LOCK: Owner-Refresh true", refreshLockIfOwner(file, process.pid) === true);
-  // stale takeover: Pid tot → acquire greift zu.
+  // stale takeover: Pid tot → acquire applies zu.
   const dead = path.join(cwd, ".mux/dead.lock");
   fs.writeFileSync(dead, JSON.stringify({ pid: 999999, ts: Date.now() - 10 * 60_000 }));
   const t = acquireLock(dead, { pid: process.pid, ts: Date.now() }, () => false);
@@ -246,64 +246,64 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const saved = { poll: process.env.TELEGRAM_POLL, tok: process.env.TELEGRAM_BOT_TOKEN };
   process.env.TELEGRAM_BOT_TOKEN = "TESTTOKEN";
   delete process.env.TELEGRAM_POLL;
-  check("ENSURE: ohne Opt-in → ok:false", ensurePoller(cwd, { lockDir }).ok === false);
+  check("ENSURE: without Opt-in → ok:false", ensurePoller(cwd, { lockDir }).ok === false);
   process.env.TELEGRAM_POLL = "1";
   const glob = (t) => path.join(lockDir, `${tokenHash(t)}.lock`);
 
-  // 1) Lebender LEGACY-Holder (alter Workspace-Poller) → Router startet NICHT.
+  // 1) Lebender LEGACY-Holder (alter Workspace-Poller) → Router startet NOT.
   fs.writeFileSync(glob("TESTTOKEN"), JSON.stringify({ pid: 54321, ts: Date.now(), cwd: "/other/workspace", role: "poller" }));
   const legacyRes = ensurePoller(cwd, { lockDir, pidAlive: (p) => p === 54321 });
   check("ENSURE: live legacy poller → refusal with migration diagnosis",
     legacyRes.ok === false && /legacy workspace poller/i.test(legacyRes.error ?? "") && /restart the pi sessions/i.test(legacyRes.error ?? ""), legacyRes.error);
   check("ENSURE: Legacy-Verweigerung legt keinen Router-Spawn an", !fs.existsSync(path.join(cwd, ".mux", "telegram-poller.lock")));
 
-  // 2) Alter (Pid toter) Legacy-Holder → Router startet und meldt die M1-Quelle.
+  // 2) Alter (Pid toter) Legacy-Holder → Router startet and meldt the M1-Quelle.
   let spawnEnv = null;
   const res2 = ensurePoller(cwd, { lockDir, pidAlive: () => false, spawnImpl: (_c, _a, o) => { spawnEnv = o?.env; return { on() {}, unref() {} }; } });
   check("ENSURE: toter Legacy-Holder → Router gespawnt", res2.ok === true && res2.spawned === true && res2.migrated === true);
-  check("ENSURE: Router-Mode + Legacy-cwd an den Child übergeben", spawnEnv?.MUX_TG_MODE === "router" && spawnEnv.MUX_TG_LEGACY_CWD === "/other/workspace");
+  check("ENSURE: router mode + legacy cwd passed to the child", spawnEnv?.MUX_TG_MODE === "router" && spawnEnv.MUX_TG_LEGACY_CWD === "/other/workspace");
   const lockDoc = JSON.parse(fs.readFileSync(glob("TESTTOKEN"), "utf8"));
-  check("ENSURE: globaler Lock ist starter im router-Modus", lockDoc.role === "starter" && lockDoc.mode === "router");
-  check("ENSURE: Workspace in der Registry (Token-Dir, space + routeTo)", (() => {
+  check("ENSURE: globaler Lock is starter im router-Modus", lockDoc.role === "starter" && lockDoc.mode === "router");
+  check("ENSURE: Workspace in the Registry (Token-Dir, space + routeTo)", (() => {
     const reg = JSON.parse(fs.readFileSync(path.join(routerDirForToken("TESTTOKEN", lockDir), "registry.json"), "utf8"));
     const entry = Object.values(reg.workspaces)[0];
     return entry?.cwd === path.resolve(cwd) && !!entry.routeTo;
   })());
 
-  // 3) Lebender Router ANDERER Workspace, gleicher Token → already (kein zweiter Consumer).
+  // 3) Lebender Router ANDERER Workspace, gleicher Token → already (no zweiter Consumer).
   const cwd2 = mkCwd();
-  const res3 = ensurePoller(cwd2, { lockDir, token: "TESTTOKEN", pidAlive: () => true, spawnImpl: () => { throw new Error("darf nicht laufen"); } });
-  check("ENSURE: Router von anderem Workspace lebt → already, kein Spawn", res3.ok === true && res3.already === true);
-  check("ENSURE: bereits registrierter Workspace wird nachgeführt", (() => {
+  const res3 = ensurePoller(cwd2, { lockDir, token: "TESTTOKEN", pidAlive: () => true, spawnImpl: () => { throw new Error("may not laufen"); } });
+  check("ENSURE: Router von anderem Workspace lebt → already, no Spawn", res3.ok === true && res3.already === true);
+  check("ENSURE: an already registered workspace is caught up", (() => {
     const reg = JSON.parse(fs.readFileSync(path.join(routerDirForToken("TESTTOKEN", lockDir), "registry.json"), "utf8"));
     return Object.values(reg.workspaces).some((w) => w.cwd === path.resolve(cwd2));
   })());
 
-  // 4) Spawn-Fehler → globaler Lock wieder frei.
+  // 4) Spawn-error → globaler Lock wieder frei.
   const cwd3 = mkCwd();
   const res4 = ensurePoller(cwd3, { lockDir, token: "TESTTOKEN3", spawnImpl: () => { throw new Error("boom"); } });
   check("ENSURE: spawn failure → ok:false", res4.ok === false);
-  check("ENSURE: spawn failure → Router-Lock aufgeräumt", !fs.existsSync(glob("TESTTOKEN3")));
+  check("ENSURE: spawn failure → the router lock is cleaned up", !fs.existsSync(glob("TESTTOKEN3")));
 
-  // 5) assumeOwnership: Handoff NUR bei ausdrücklich als starter markiertem Lock.
+  // 5) assumeOwnership: handoff ONLY with a lock explicitly marked as starter.
   const cwd4 = mkCwd();
   const sleeper = spawn("sleep", ["5"]);
   process.chdir(cwd4);
   fs.mkdirSync(path.join(cwd4, ".mux"), { recursive: true });
   const lf = path.join(cwd4, ".mux/manual.lock");
   fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd4), role: "poller" }));
-  check("LOCKS: same-cwd manual starter (role poller) → kein Handoff", assumeOwnership(lf) === false);
+  check("LOCKS: same-cwd manual starter (role poller) → no Handoff", assumeOwnership(lf) === false);
   fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd4), role: "starter" }));
   check("LOCKS: same-cwd starter lock → Handoff", assumeOwnership(lf) === true);
   const own = JSON.parse(fs.readFileSync(lf, "utf8"));
-  check("LOCKS: Handoff schreibt eigenen Pid + role poller", own.pid === process.pid && own.role === "poller");
+  check("LOCKS: Handoff writes eigenen Pid + role poller", own.pid === process.pid && own.role === "poller");
   sleeper.kill();
   process.chdir(REPO);
   if (saved.poll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = saved.poll;
   if (saved.tok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = saved.tok;
 }
 
-// ─── G3. Review B7/C8/C10: Token-Isolation, Lock-Handoff, Registry-Fehler ─────
+// ─── G3. Review B7/C8/C10: Token-Isolation, Lock-Handoff, Registry-error ─────
 {
   const lockDir = mkCwd();
   // B7: Registry/Offset/State pro Token (gleiche Basis, unterschiedliche Hashes).
@@ -312,12 +312,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("TOKEN-ISO: Registry-Dirs unterscheiden sich pro Token", d1 !== d2 && d1.startsWith(lockDir) && d2.startsWith(lockDir));
   claimChat("/w/a", { space: "sp-a", chatId: "-100", kind: "group", source: "group-binding" }, d1);
   claimChat("/w/b", { space: "sp-b", chatId: "-100", kind: "group", source: "group-binding" }, d2);
-  check("TOKEN-ISO: Claims kreuzen nicht (gleicher Chat, zwei Tokens)",
+  check("TOKEN-ISO: Claims kreuzen not (gleicher Chat, two Tokens)",
     resolveChat("-100", d1).space === "sp-a" && resolveChat("-100", d2).space === "sp-b");
   writeCentralOffset(111, d1); writeCentralOffset(222, d2);
-  check("TOKEN-ISO: zentrale Offsets getrennt", readCentralOffset(d1) === 111 && readCentralOffset(d2) === 222);
+  check("TOKEN-ISO: zentrale Offsets disconnected", readCentralOffset(d1) === 111 && readCentralOffset(d2) === 222);
 
-  // C8: assumeOwnership mit Rolle — Handoff für starter UND passende Rolle.
+  // C8: assumeOwnership with role — handoff for the starter AND a matching role.
   const cwd = mkCwd();
   const sleeper = spawn("sleep", ["5"]);
   const lf = path.join(cwd, ".mux", "router.lock");
@@ -325,60 +325,60 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   process.chdir(cwd);
   fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "starter", mode: "router" }));
   check("LOCK-ROLE: starter(router)-Lock → Handoff als router", assumeOwnership(lf, "router") === true);
-  check("LOCK-ROLE: Handoff schreibt role/mode router", (() => { const d = JSON.parse(fs.readFileSync(lf, "utf8")); return d.role === "router" && d.mode === "router" && d.pid === process.pid; })());
+  check("LOCK-ROLE: Handoff writes role/mode router", (() => { const d = JSON.parse(fs.readFileSync(lf, "utf8")); return d.role === "router" && d.mode === "router" && d.pid === process.pid; })());
   fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "starter", mode: "poller" }));
-  check("LOCK-ROLE: starter(poller)-Lock beim router-Handoff → false", assumeOwnership(lf, "router") === false);
+  check("LOCK-ROLE: starter(poller)-Lock with the router-Handoff → false", assumeOwnership(lf, "router") === false);
   fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "poller" }));
-  check("LOCK-ROLE: manueller poller-Lock ohne starter-Markierung → kein Handoff (Bestand)", assumeOwnership(lf, "poller") === false);
+  check("LOCK-ROLE: manueller poller-Lock without starter-Markierung → no Handoff (Bestand)", assumeOwnership(lf, "poller") === false);
   fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "starter" }));
-  check("LOCK-ROLE: legacy starter ohne mode → Handoff als poller", assumeOwnership(lf, "poller") === true);
+  check("LOCK-ROLE: legacy starter without mode → Handoff als poller", assumeOwnership(lf, "poller") === true);
   sleeper.kill();
   process.chdir(REPO);
 
-  // C10: Registry-Fehler ⇒ kein Router-Start.
+  // C10: Registry-error ⇒ no Router-Start.
   const cwd2 = mkCwd();
-  const res = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG", pidAlive: () => false, registerImpl: () => false, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
+  const res = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG", pidAlive: () => false, registerImpl: () => false, spawnImpl: () => { throw new Error("spawn may not laufen"); } });
   check("REG-ERR: registration failure → no start, clear message", res.ok === false && /Registry registration failed/.test(res.error ?? ""), res.error);
   const res2 = ensurePoller(cwd2, { lockDir, token: "TOKEN-REG2", pidAlive: () => false, claimSyncImpl: () => { throw new Error("claims kaputt"); }, spawnImpl: () => { throw new Error("x"); } });
   check("REG-ERR: claim mirroring error (exception) → no start", res2.ok === false && /Claim mirroring failed/.test(res2.error ?? ""));
   const res3 = ensurePoller(mkCwd(), { lockDir, token: "TOKEN-REG3", pidAlive: () => false, claimSyncImpl: () => ({ error: "group claim failed for -700" }), spawnImpl: () => { throw new Error("x"); } });
-  check("REG-ERR: Claim-Spiegelung liefert Fehler als WERT → kein Start", res3.ok === false && /group claim failed/.test(res3.error ?? ""), res3.error);
+  check("REG-ERR: Claim-Spiegelung liefert error als WERT → no Start", res3.ok === false && /group claim failed/.test(res3.error ?? ""), res3.error);
 
-  // Child bekommt das Token-Dir explizit + Log liegt dort.
+  // the child gets the token directory explicitly + the log lives there.
   const cwd3 = mkCwd();
   let env = null;
   ensurePoller(cwd3, { lockDir, token: "TOKEN-ENV", pidAlive: () => false, spawnImpl: (_c, _a, o) => { env = o?.env; return { on() {}, unref() {} }; } });
-  check("TOKEN-ISO: Child erhält Lock-Basis UND Token-Registry-Dir getrennt",
+  check("TOKEN-ISO: the child receives the lock base AND the token registry dir",
     env?.MUX_TELEGRAM_LOCK_DIR === lockDir && env?.MUX_TELEGRAM_ROUTER_DIR === routerDirForToken("TOKEN-ENV", lockDir));
-  check("TOKEN-ISO: Router-Log pro Token (nicht im ersten Workspace)", fs.existsSync(path.join(routerDirForToken("TOKEN-ENV", lockDir), "router.log")));
+  check("TOKEN-ISO: Router-Log pro Token (not im ersten Workspace)", fs.existsSync(path.join(routerDirForToken("TOKEN-ENV", lockDir), "router.log")));
 }
 
-// ─── G4. Review C9: zentraler Offset vor persistenter Migration ───────────────
+// ─── G4. Review C9: zentraler Offset before persistenter Migration ───────────────
 {
   const dir = mkCwd();
   const legacy = mkCwd();
   fs.mkdirSync(path.join(legacy, ".mux"), { recursive: true });
   fs.writeFileSync(path.join(legacy, ".mux/telegram-offset.json"), JSON.stringify({ offset: 300 }));
-  // Restart nach skip-backlog: zentraler Offset gewinnt, Migration wirkt nicht erneut.
+  // Restart after skip-backlog: zentraler Offset gewinnt, Migration wirkt not erneut.
   applySkip(dir);
   writeCentralOffset(500, dir);
   const r1 = routerStartupDecision({ dir, legacyCwd: legacy, migrationMode: "skip-backlog" });
-  check("OFFSET-RESTART: zentraler Offset nach skip hat Vorrang (kein erneuter Skip)", r1.ok === true && r1.offset === 500 && r1.source === "central");
-  // Restart nach replay.
+  check("OFFSET-RESTART: zentraler Offset after skip has Vorrang (no erneuter Skip)", r1.ok === true && r1.offset === 500 && r1.source === "central");
+  // Restart after replay.
   const dir2 = mkCwd();
   applyReplay(dir2);
   writeCentralOffset(42, dir2);
   const r2 = routerStartupDecision({ dir: dir2, migrationMode: "replay" });
-  check("OFFSET-RESTART: zentraler Offset nach replay hat Vorrang", r2.ok === true && r2.offset === 42);
-  check("OFFSET-RESTART: bestehende Entscheidung wird nicht überschrieben", readMigration(dir2).offset === 0);
-  // Ohne zentralen Offset greift die Migration wie bisher.
+  check("OFFSET-RESTART: zentraler Offset after replay has Vorrang", r2.ok === true && r2.offset === 42);
+  check("OFFSET-RESTART: bestehende Entscheidung is not overwritten", readMigration(dir2).offset === 0);
+  // Without zentralen Offset applies the Migration wie bisher.
   const dir3 = mkCwd();
   const r3 = routerStartupDecision({ dir: dir3, legacyCwd: legacy, migrationMode: "replay" });
-  check("OFFSET-INITIAL: ohne zentralen Offset → Migrationsentscheidung", r3.ok === true && r3.offset === 0 && r3.source === "migration");
+  check("OFFSET-INITIAL: without zentralen Offset → Migrationsentscheidung", r3.ok === true && r3.offset === 0 && r3.source === "migration");
 }
-// ─── G6. MUX_TG_MODE wird aus der Umgebung abgeleitet und durchgereicht
-//      (dokumentierter Rollback `MUX_TG_MODE=legacy-poller`), Holder-Check ist
-//      mode-aware: router ⇔ poller nie parallel. ───────────────────────────────
+// ─── G6. MUX_TG_MODE is from the Umgebung abgeleitet and durchgereicht
+//      (dokumentierter Rollback `MUX_TG_MODE=legacy-poller`), Holder-Check is
+//      mode-aware: router ⇔ poller never parallel. ───────────────────────────────
 {
   const lockDir = mkCwd();
   const cwd = mkCwd();
@@ -391,54 +391,54 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const res = ensurePoller(cwd, { lockDir, token: TOK, pidAlive: () => false,
     spawnImpl: (_c, _a, o) => { env = o?.env; return { on() {}, unref() {} }; } });
   const globLegacy = path.join(lockDir, `${tokenHash(TOK)}.lock`);
-  check("MODE: MUX_TG_MODE=legacy-poller → Spawn mit demselben Modus (kein harter 'router')",
+  check("MODE: MUX_TG_MODE=legacy-poller → Spawn with demselben Modus (no harter 'router')",
     res.ok === true && res.spawned === true && env?.MUX_TG_MODE === "legacy-poller", res.error ?? "");
   const legacyDoc = JSON.parse(fs.readFileSync(globLegacy, "utf8"));
-  check("MODE: Starter-Lock trägt mode=poller", legacyDoc.role === "starter" && legacyDoc.mode === "poller");
-  check("MODE: Child bekommt Lock-Basis (nicht Registry-Dir)",
+  check("MODE: Starter-Lock carries mode=poller", legacyDoc.role === "starter" && legacyDoc.mode === "poller");
+  check("MODE: Child bekommt Lock-Basis (not Registry-Dir)",
     env?.MUX_TELEGRAM_LOCK_DIR === lockDir && env?.MUX_TELEGRAM_ROUTER_DIR === routerDirForToken(TOK, lockDir));
 
-  // Child-Handoff: der Legacy-Loop übernimmt einen starter(poller)-Lock mit passendem cwd.
+  // Child-Handoff: the Legacy-Loop takes over a starter(poller) lock with a matching cwd.
   const sleeper = spawn("sleep", ["5"]);
   fs.writeFileSync(globLegacy, JSON.stringify({ pid: sleeper.pid, ts: Date.now(), cwd: path.resolve(cwd), role: "starter", mode: "poller" }));
   process.chdir(cwd);
-  check("MODE-LEGACY: fremder Router-Modus-HANDOFF wird abgelehnt", assumeOwnership(globLegacy, "router") === false);
+  check("MODE-LEGACY: fremder Router-Modus-HANDOFF is rejected", assumeOwnership(globLegacy, "router") === false);
   check("MODE-LEGACY: starter(poller)-Lock → Handoff als poller", assumeOwnership(globLegacy, "poller") === true);
   process.chdir(REPO);
   sleeper.kill();
 
-  // Lebender Legacy-Holder (anderer Workspace) ⇒ zweiter Legacy-Poller verweigert.
+  // Lebender Legacy-Holder (anderer Workspace) ⇒ zweiter Legacy-Poller refused.
   fs.writeFileSync(globLegacy, JSON.stringify({ pid: 54321, ts: Date.now(), cwd: "/other/ws", role: "starter", mode: "poller" }));
-  const r2 = ensurePoller(mkCwd(), { lockDir, token: TOK, pidAlive: (p) => p === 54321, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
-  check("MODE: zweiter Legacy-Poller (fremder Workspace) → verweigert", r2.ok === false && /verweigert|parallel/.test(r2.error ?? ""), r2.error ?? "");
+  const r2 = ensurePoller(mkCwd(), { lockDir, token: TOK, pidAlive: (p) => p === 54321, spawnImpl: () => { throw new Error("spawn may not laufen"); } });
+  check("MODE: zweiter Legacy-Poller (fremder Workspace) → refused", r2.ok === false && /refused|parallel/.test(r2.error ?? ""), r2.error ?? "");
 
-  // Lebender ROUTER (fremder Workspace) + MUX_TG_MODE=legacy-poller ⇒ verweigert.
+  // Lebender ROUTER (fremder Workspace) + MUX_TG_MODE=legacy-poller ⇒ refused.
   const g2 = path.join(lockDir, `${tokenHash("MODE-ROUTER")}.lock`);
   fs.writeFileSync(g2, JSON.stringify({ pid: 54322, ts: Date.now(), cwd: "/other/ws", role: "router", mode: "router" }));
-  const r3 = ensurePoller(mkCwd(), { lockDir, token: "MODE-ROUTER", pidAlive: (p) => p === 54322, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
+  const r3 = ensurePoller(mkCwd(), { lockDir, token: "MODE-ROUTER", pidAlive: (p) => p === 54322, spawnImpl: () => { throw new Error("spawn may not laufen"); } });
   check("MODE: live router blocks the legacy poller (opposite direction)",
     r3.ok === false && /shared router is already running/i.test(r3.error ?? ""), r3.error ?? "");
 
-  // Same-mode (router) + gleicher Workspace ⇒ already (kein zweiter Consumer).
+  // Same-mode (router) + gleicher Workspace ⇒ already (no zweiter Consumer).
   fs.writeFileSync(g2, JSON.stringify({ pid: 54322, ts: Date.now(), cwd: path.resolve(cwd), role: "router", mode: "router" }));
   process.env.MUX_TG_MODE = "router";
-  const r4 = ensurePoller(cwd, { lockDir, token: "MODE-ROUTER", pidAlive: () => true, spawnImpl: () => { throw new Error("spawn darf nicht laufen"); } });
+  const r4 = ensurePoller(cwd, { lockDir, token: "MODE-ROUTER", pidAlive: () => true, spawnImpl: () => { throw new Error("spawn may not laufen"); } });
   check("MODE: gleicher Workspace + gleicher Modus → already", r4.ok === true && r4.already === true, JSON.stringify(r4));
 
-  // Ohne MUX_TG_MODE ⇒ Router (dokumentierter Default), unchanged.
+  // Without MUX_TG_MODE ⇒ Router (dokumentierter Default), unchanged.
   delete process.env.MUX_TG_MODE;
   let env2 = null;
   const r5 = ensurePoller(mkCwd(), { lockDir, token: "MODE-DEFAULT", pidAlive: () => false,
     spawnImpl: (_c, _a, o) => { env2 = o?.env; return { on() {}, unref() {} }; } });
-  check("MODE: Default ohne Env → router", r5.ok === true && r5.spawned === true && env2?.MUX_TG_MODE === "router", r5.error ?? "");
+  check("MODE: Default without Env → router", r5.ok === true && r5.spawned === true && env2?.MUX_TG_MODE === "router", r5.error ?? "");
   if (savedMode === undefined) delete process.env.MUX_TG_MODE; else process.env.MUX_TG_MODE = savedMode;
   if (savedPoll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = savedPoll;
 }
 
-// ─── G5. Lock-Pfad-Parität: der Starter (Parent) und der Router (Child) müssen
-//      GENAU DENSELBEN globalen Lock bewachen. Vorher las der Child
-//      MUX_TELEGRAM_LOCK_DIR = Registry-Dir und lockte <base>/<hash>/<hash>.lock
-//      ⇒ nach Exit des Starters könnten zwei Consumer parallel laufen. ────────
+// ─── G5. lock path parity: the starter (parent) and the router (child) must
+//      GENAU DENSELBEN globalen Lock bewachen. Vorher las the Child
+//      MUX_TELEGRAM_LOCK_DIR = Registry-Dir and lockte <base>/<hash>/<hash>.lock
+//      ⇒ both could acquire it after exit and two consumers could run. ────────
 {
   const lockDir = mkCwd();
   const cwd = mkCwd();
@@ -446,24 +446,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let env = null;
   const res = ensurePoller(cwd, { lockDir, token: TOK, pidAlive: () => false,
     spawnImpl: (_c, _a, o) => { env = o?.env; return { on() {}, unref() {} }; } });
-  check("LOCK-PARITY: Starter hat gespawnt", res.ok === true && res.spawned === true, res.error ?? "");
+  check("LOCK-PARITY: Starter has gespawnt", res.ok === true && res.spawned === true, res.error ?? "");
   const parentLock = path.join(lockDir, `${tokenHash(TOK)}.lock`);
-  check("LOCK-PARITY: Parent-Lock ist angelegt", fs.existsSync(parentLock));
-  // Child-Lock = GENAU die Berechnung aus routerLoop() (globalLockFile mit der
-  // Lock-Basis aus der Child-Env), kein Vergleich von Env-/Registry-Pfaden.
+  check("LOCK-PARITY: Parent-Lock is created", fs.existsSync(parentLock));
+  // Child-Lock = GENAU the Berechnung from routerLoop() (globalLockFile with the
+  // Lock-Basis from the Child-Env), no Vergleich von Env-/Registry-Pfaden.
   const childLock = globalLockFile(TOK, env?.MUX_TELEGRAM_LOCK_DIR?.trim() || undefined);
   check("LOCK-PARITY: Child-Lock == Parent-Lock", childLock === parentLock, `parent=${parentLock} child=${childLock}`);
   const lockFiles = [];
   const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith(".lock")) lockFiles.push(p); } };
   walk(lockDir);
-  check("LOCK-PARITY: genau ein Lock-File unter der Basis (kein verschachteltes <hash>/<hash>.lock)",
+  check("LOCK-PARITY: exactly ein Lock-File under the Basis (no verschachteltes <hash>/<hash>.lock)",
     lockFiles.length === 1 && lockFiles[0] === parentLock, lockFiles.join(","));
-  // Verhalten: solange der Parent hält, darf das Child am SELBEN Pfad nicht
-  // acquisition-fähig sein (sonst zweiter Consumer).
+  // Verhalten: as long as the parent holds it, the child must not be able to
+// acquire the SAME path (otherwise a second consumer exists).
   const childAcq = acquireLock(childLock, { pid: 999999, ts: Date.now(), role: "router", mode: "router" });
-  check("LOCK-PARITY: Child gewinnt den vom Parent gehaltenen Lock NICHT", childAcq.acquired === false, childAcq.reason ?? "");
-  // Registry/Offset/State bleiben pro Token — getrennt von der Lock-Basis.
-  check("LOCK-PARITY: Lock-Basis und Router-Dir sind getrennte Variablen",
+  check("LOCK-PARITY: Child gewinnt the from the Parent gehaltenen Lock NOT", childAcq.acquired === false, childAcq.reason ?? "");
+  // Registry/Offset/State stay pro Token — disconnected von the Lock-Basis.
+  check("LOCK-PARITY: Lock-Basis and Router-Dir are getrennte Variablen",
     env?.MUX_TELEGRAM_LOCK_DIR === lockDir && env?.MUX_TELEGRAM_ROUTER_DIR === routerDirForToken(TOK, lockDir),
     `lock=${env?.MUX_TELEGRAM_LOCK_DIR} reg=${env?.MUX_TELEGRAM_ROUTER_DIR}`);
 }
@@ -472,30 +472,30 @@ function applySkip(dir) { const { applyOffsetMigration } = registryMod; applyOff
 function applyReplay(dir) { const { applyOffsetMigration } = registryMod; applyOffsetMigration("replay", { dir }); }
 import * as registryMod from "../src/telegram/registry.ts";
 
-// ─── G2. routerStartupDecision: M1 übernehmen, M2 fail-closed ────────────────
+// ─── G2. routerStartupDecision: M1 takeover, M2 fail-closed ────────────────
 {
   const lockDir = mkCwd();
   const legacyWs = mkCwd();
   fs.mkdirSync(path.join(legacyWs, ".mux"), { recursive: true });
   fs.writeFileSync(path.join(legacyWs, ".mux/telegram-offset.json"), JSON.stringify({ offset: 555 }));
   const m1 = routerStartupDecision({ dir: lockDir, legacyCwd: legacyWs });
-  check("ROUTER-START: M1 übernimmt den Legacy-Holder-Offset exakt", m1.ok === true && m1.offset === 555 && m1.source === "legacy-holder");
+  check("ROUTER-START: M1 takes over the Legacy-Holder-Offset exakt", m1.ok === true && m1.offset === 555 && m1.source === "legacy-holder");
   const m2 = routerStartupDecision({ dir: mkCwd(), legacyCwd: null });
-  check("ROUTER-START: M2 ohne Holder/Entscheidung → fail-closed", m2.ok === false && m2.reason === "migration-required");
+  check("ROUTER-START: M2 without Holder/Entscheidung → fail-closed", m2.ok === false && m2.reason === "migration-required");
   const m3 = routerStartupDecision({ dir: lockDir, legacyCwd: legacyWs, migrationMode: "replay" });
-  check("ROUTER-START: explizite Entscheidung hat Vorrang (replay → 0)", m3.ok === true && m3.offset === 0);
+  check("ROUTER-START: explizite Entscheidung has Vorrang (replay → 0)", m3.ok === true && m3.offset === 0);
   const bad = routerStartupDecision({ dir: mkCwd(), migrationMode: "unsinn" });
-  check("ROUTER-START: unbekannter Modus → bleibt fail-closed", bad.ok === false);
+  check("ROUTER-START: unbekannter Modus → stays fail-closed", bad.ok === false);
 }
 
-// ─── I. ingress: echtes server.ts — Routing/Offline/Fehler/Family/Ambiguity ───
+// ─── I. ingress: echtes server.ts — Routing/Offline/error/Family/Ambiguity ───
 {
   const server = spawn(process.execPath, [path.join(REPO, "src/server.ts")], {
     env: { ...process.env, MUX_PORT: String(PORT) }, cwd: REPO, stdio: ["ignore", "pipe", "pipe"],
   });
   const url = `http://127.0.0.1:${PORT}`;
   try {
-    // Warten bis healthy.
+    // Warten until healthy.
     let up = false;
     for (let i = 0; i < 40 && !up; i++) { try { up = (await fetch(`${url}/healthz`)).ok; } catch { await sleep(150); } }
     check("INGRESS: Server healthy", up);
@@ -527,48 +527,48 @@ import * as registryMod from "../src/telegram/registry.ts";
     const a = sse("alpha", "aaaaaaaa-0000-0000-0000-000000000001");
     for (let i = 0; i < 20; i++) { const s = await (await fetch(`${url}/sessions`)).json(); if (s.sessions.some((x) => x.name === "alpha")) break; await sleep(100); }
 
-    // 1) eindeutige Zielauflösung → Frame mit telegram-Metadaten.
+    // 1) unambiguous target resolution → frame with telegram metadata.
     let resp = await post(base);
-    check("INGRESS: eindeutiges Ziel → 200 delivered", resp.status === 200 && resp.data?.delivered?.length === 1);
+    check("INGRESS: eindeutiges target → 200 delivered", resp.status === 200 && resp.data?.delivered?.length === 1);
     await sleep(200);
-    check("INGRESS: Frame trägt telegram-Metadaten", a.frames.some((f) => f.id === "tg-1" && f.telegram?.chat_id === "1" && f.from === "telegram"));
+    check("INGRESS: Frame carries telegram-Metadaten", a.frames.some((f) => f.id === "tg-1" && f.telegram?.chat_id === "1" && f.from === "telegram"));
 
-    // 2) Family-Block: Ziel mit parent → 403, nie still.
+    // 2) Family-Block: target with parent → 403, never still.
     const w = sse("worker", "bbbbbbbb-0000-0000-0000-000000000002", "orchestrator");
     for (let i = 0; i < 20; i++) { const s = await (await fetch(`${url}/sessions`)).json(); if (s.sessions.some((x) => x.name === "worker")) break; await sleep(100); }
     resp = await post({ ...base, id: "tg-2", to: "worker" });
     check("INGRESS: family filter blocks a target with parent → 403", resp.status === 403 && /Family filter blocks/.test(resp.data?.error ?? ""));
 
-    // 3) Ambiguity: Präfix trifft zwei Ziele → 409.
+    // 3) Ambiguity: the prefix hits two targets → 409.
     const x1 = sse("xa", "cccccccc-0000-0000-0000-000000000003");
     const x2 = sse("xb", "dddddddd-0000-0000-0000-000000000004");
     for (let i = 0; i < 20; i++) { const s = await (await fetch(`${url}/sessions`)).json(); if (s.sessions.filter((x) => ["xa", "xb"].includes(x.name)).length === 2) break; await sleep(100); }
     resp = await post({ ...base, id: "tg-3", to: "x" });
-    check("INGRESS: ambiguous → 409 mit candidates", resp.status === 409 && Array.isArray(resp.data?.candidates));
+    check("INGRESS: ambiguous → 409 with candidates", resp.status === 409 && Array.isArray(resp.data?.candidates));
 
-    // 4) Payload-Validierung → 400 mit klarer Meldung.
+    // 4) Payload-Validierung → 400 with klarer message.
     resp = await post({ id: "tg-4", to: "alpha", text: "x" });
     check("INGRESS: fehlende chat_id → 400", resp.status === 400 && /chat_id/.test(resp.data?.error ?? ""));
     resp = await post({ id: "", to: "alpha", text: "x", telegram: { chat_id: "1" } });
     check("INGRESS: fehlende id → 400", resp.status === 400 && /id/.test(resp.data?.error ?? ""));
 
-    // 5) Offline → Outbox (knownPeers) → Redelivery mit SELBER id beim Reconnect.
+    // 5) Offline → Outbox (knownPeers) → Redelivery with SELBER id with the Reconnect.
     a.close(); w.close(); x1.close(); x2.close();
     await sleep(300);
     resp = await post({ ...base, id: "tg-5" });
-    check("INGRESS: offline bekannter Peer → queued", resp.status === 200 && resp.data?.queued === true && resp.data?.delivered?.length === 0);
+    check("INGRESS: offline known Peer → queued", resp.status === 200 && resp.data?.queued === true && resp.data?.delivered?.length === 0);
     const a2 = sse("alpha", "aaaaaaaa-0000-0000-0000-000000000001");
     await sleep(400);
-    check("INGRESS: Outbox-Redelivery mit derselben id", a2.frames.some((f) => f.id === "tg-5" && f.queued === true));
+    check("INGRESS: Outbox-Redelivery with derselben id", a2.frames.some((f) => f.id === "tg-5" && f.queued === true));
     a2.close();
 
-    // 5b) Offline-Family-Block: peers mit parent sind offline NICHT erreichbar (kein Enqueue).
+    // 5b) Offline-Family-Block: peers with parent are offline NOT erreichbar (no Enqueue).
     resp = await post({ ...base, id: "tg-5b", to: "worker" });
     check("INGRESS: Offline-Family-Block → 404 statt Enqueue", resp.status === 404);
 
     // 6) Unknown target → 404.
     resp = await post({ ...base, id: "tg-6", to: "ghost" });
-    check("INGRESS: unbekanntes Ziel → 404", resp.status === 404);
+    check("INGRESS: unbekanntes target → 404", resp.status === 404);
   } finally {
     server.kill();
   }

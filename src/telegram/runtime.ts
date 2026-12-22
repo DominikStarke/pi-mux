@@ -263,7 +263,7 @@ export function routerStartupDecision(opts: {
 
 /** Router loop: take over ownership, decide the offset, then pollRoutedUpdates.
  *  Fail-closed without a migration decision: NO getUpdates, but
- *  Diagnosis in router-state.json + Log (Wiederholung pro Iteration). */
+ *  Diagnosis in router-state.json + log (repeated per iteration). */
 async function routerLoop(): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const paths = resolveRuntimePaths(token, process.env); // Lock-Basis ≠ Registry-Dir
@@ -287,7 +287,7 @@ async function routerLoop(): Promise<void> {
     const decision = routerStartupDecision({ dir: regDir, legacyCwd, migrationMode: process.env.TELEGRAM_OFFSET_MIGRATION });
     if (!decision.ok) {
       const detail = `Offset migration required: no active legacy holder and no explicit decision. ` +
-        `Kandidaten: ${decision.candidates.map((c) => `${c.cwd}=${c.offset ?? "-"}`).join(", ") || "(keine)"} — ` +
+`Candidates: ${decision.candidates.map((c) => `${c.cwd}=${c.offset ?? "-"}`).join(", ") || "(none)"} — ` +
         `decide explicitly with TELEGRAM_OFFSET_MIGRATION=skip-backlog|replay (never an automatic max()).`;
       writeRouterState({ pid: process.pid, mode: "router", blocked: "offset-migration-required", lastError: detail }, regDir);
       log(detail);

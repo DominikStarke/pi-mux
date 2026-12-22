@@ -1,6 +1,6 @@
-// Standalone-Test für die Telegram-Poller-Integration (src/telegram/integration.ts)
-// + Reihenfolge/Verdrahtung in src/index.ts. Kein pi, kein echtes Telegram, keine
-// Locks/Children (der Starter ist injiziert). Start: `node test/test-telegram-integration.mjs`.
+// Standalone-Test for the Telegram-Poller-Integration (src/telegram/integration.ts)
+// + order/Verdrahtung in src/index.ts. No pi, no echtes Telegram, no
+// Locks/Children (the Starter is injiziert). Start: `node test/test-telegram-integration.mjs`.
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,9 +14,9 @@ const check = (name, cond, extra = "") => {
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-int-"));
 const TOKEN = "123456789:AAHsecretTokenValue";
 
-// ─── 1. Opt-out ist komplett still (umgebungsisoliert: TELEGRAM_POLL ist in
-//      der echten Env nicht gesetzt — sonst fällt `poll: undefined` über ?? auf
-//      den Env-Wert zurück und der erste Fall wäre Opt-in statt Opt-out.) ─────
+// ─── 1. Opt-out is komplett still (umgebungsisoliert: TELEGRAM_POLL is in
+//      the real env must not be set — otherwise falls through with `poll: undefined` ?? onto
+//      the Env-value back and the first case would be opt-in instead of opt-out.) ─────
 {
   const savedPoll = process.env.TELEGRAM_POLL;
   delete process.env.TELEGRAM_POLL;
@@ -27,7 +27,7 @@ const TOKEN = "123456789:AAHsecretTokenValue";
         poll, token: TOKEN,
         ensureImpl: () => { called = true; return { ok: true, spawned: true }; },
       });
-      check(`OPT-OUT: TELEGRAM_POLL=${JSON.stringify(poll)} → kein Aufruf, keine Meldung`,
+      check(`OPT-OUT: TELEGRAM_POLL=${JSON.stringify(poll)} → no Aufruf, no message`,
         !called && r.ok === false && r.skipped === true && r.warning === undefined);
     }
   } finally {
@@ -39,54 +39,54 @@ const TOKEN = "123456789:AAHsecretTokenValue";
 {
   let seenCwd = "";
   const r = startTelegramPoller(cwd, { poll: "1", token: TOKEN, ensureImpl: (c) => { seenCwd = c; return { ok: true, spawned: true }; } });
-  check("OK: spawned → ok, keine warning", r.ok === true && r.warning === undefined);
+  check("OK: spawned → ok, no warning", r.ok === true && r.warning === undefined);
   check("OK: cwd durchgereicht", seenCwd === cwd);
 }
 {
   const r = startTelegramPoller(cwd, { poll: "1", token: TOKEN, ensureImpl: () => ({ ok: true, already: true }) });
-  check("OK: bereits laufender Poller ist kein Fehler", r.ok === true && r.warning === undefined);
+  check("OK: already laufender Poller is no error", r.ok === true && r.warning === undefined);
 }
 
-// ─── 3. Opt-in ohne Token → Warning, kein Starteraufruf ─────────────────────
+// ─── 3. Opt-in without Token → Warning, no Starteraufruf ─────────────────────
 {
   let called = false;
-  // token: "" (leer) ⇒ kein Env-Fallback, damit der Test unabhängig von der Shell ist.
+  // token: "" (empty) ⇒ no Env-Fallback, with it the Test independent of the shell is.
   const r = startTelegramPoller(cwd, { poll: "1", token: "", ensureImpl: () => { called = true; return { ok: true }; } });
-  check("TOKEN FEHLT: Warning, Starter nicht aufgerufen", !called && r.ok === false && !!r.warning && /TELEGRAM_BOT_TOKEN/.test(r.warning));
+  check("TOKEN FEHLT: Warning, Starter not aufgerufen", !called && r.ok === false && !!r.warning && /TELEGRAM_BOT_TOKEN/.test(r.warning));
 }
 
 // ─── 4. Fehlerpfad: Starter meldet ok:false ─────────────────────────────────
 {
   const r = startTelegramPoller(cwd, {
     poll: "1", token: TOKEN,
-    ensureImpl: () => ({ ok: false, error: `spawn failed: Bot-Token wird bereits von Workspace /other gepollt (${TOKEN})` }),
+    ensureImpl: () => ({ ok: false, error: `spawn failed: Bot-Token is already von Workspace /other gepollt (${TOKEN})` }),
   });
-  check("ERROR: ok:false → warning mit Meldung", r.ok === false && /already|pollt|Workspace/.test(r.warning ?? ""));
-  check("REDACTION: Token nicht in der warning", !(r.warning ?? "").includes(TOKEN) && (r.warning ?? "").includes("[redacted]"));
+  check("ERROR: ok:false → warning with message", r.ok === false && /already|pollt|Workspace/.test(r.warning ?? ""));
+  check("REDACTION: Token not in the warning", !(r.warning ?? "").includes(TOKEN) && (r.warning ?? "").includes("[redacted]"));
 }
 {
   const r = startTelegramPoller(cwd, { poll: "1", token: TOKEN, ensureImpl: () => ({ ok: false }) });
-  check("ERROR: ok:false ohne error → generische warning", r.ok === false && !!r.warning);
+  check("ERROR: ok:false without error → generische warning", r.ok === false && !!r.warning);
 }
-// Regression: ein Starter, der undefined/null/false zurückgibt, ist kein Erfolg
-// (vorher wurde `!res` fälschlich als ok gewertet).
+// Regression: a starter that returns undefined/null/false is no success
+// (vorher was `!res` wrongly counted as ok).
 for (const bad of [undefined, null, false, "ok", 0]) {
   const r = startTelegramPoller(cwd, { poll: "1", token: TOKEN, ensureImpl: () => bad });
   check(`INVALID: Starter liefert ${JSON.stringify(bad)} → ok:false + warning`,
     r.ok === false && !!r.warning && !(r.warning ?? "").includes(TOKEN));
 }
 
-// ─── 5. Exception aus dem Starter wird abgefangen (Start kippt nicht) ───────
+// ─── 5. Exception from the Starter is abgefangen (Start kippt not) ───────
 {
   const r = startTelegramPoller(cwd, {
     poll: "1", token: TOKEN,
-    ensureImpl: () => { throw new Error(`boom mit ${TOKEN} im Text`); },
+    ensureImpl: () => { throw new Error(`boom with ${TOKEN} im Text`); },
   });
   check("THROW: werfender Starter → warning statt Exception", r.ok === false && /boom/.test(r.warning ?? ""));
   check("THROW: Token redigiert", !(r.warning ?? "").includes(TOKEN));
 }
 
-// ─── 6. Default-Umgebung wird respektiert (ohne Injection-Overrides) ────────
+// ─── 6. Default-Umgebung is respektiert (without Injection-Overrides) ────────
 {
   const saved = { poll: process.env.TELEGRAM_POLL, token: process.env.TELEGRAM_BOT_TOKEN };
   let called = false;
@@ -94,11 +94,11 @@ for (const bad of [undefined, null, false, "ok", 0]) {
   try {
     delete process.env.TELEGRAM_POLL; delete process.env.TELEGRAM_BOT_TOKEN;
     const off = startTelegramPoller(cwd, spy);
-    check("ENV: ohne TELEGRAM_POLL → still", !called && off.skipped === true);
+    check("ENV: without TELEGRAM_POLL → still", !called && off.skipped === true);
 
-    process.env.TELEGRAM_POLL = "1"; // Token fehlt weiter
+    process.env.TELEGRAM_POLL = "1"; // Token missing weiter
     const noToken = startTelegramPoller(cwd, spy);
-    check("ENV: POLL=1 ohne Token → warning", !called && noToken.ok === false && !!noToken.warning);
+    check("ENV: POLL=1 without Token → warning", !called && noToken.ok === false && !!noToken.warning);
 
     process.env.TELEGRAM_BOT_TOKEN = TOKEN;
     const on = startTelegramPoller(cwd, spy);
@@ -109,27 +109,27 @@ for (const bad of [undefined, null, false, "ok", 0]) {
   }
 }
 
-// ─── 7. Verdrahtung in src/index.ts (Quelltext-Reihenfolge) ─────────────────
+// ─── 7. Verdrahtung in src/index.ts (Quelltext-order) ─────────────────
 {
   const src = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
   const iImport = src.indexOf('from "./telegram/integration.ts"');
   const iServer = src.indexOf("await ensureServer(cwd)");
   const iSteps = src.indexOf("runTelegramSessionSteps(cwd");
   check("INDEX: Helper importiert", iImport > 0);
-  check("INDEX: Telegram-Schritte NACH ensureServer", iServer > 0 && iSteps > iServer);
+  check("INDEX: telegram steps AFTER ensureServer", iServer > 0 && iSteps > iServer);
   const iClear = src.indexOf("clearTelegramWidget(telegramWidgetDispose");
-  check("INDEX: Lifecycle-Cleanup VOR den Schritten", iClear > 0 && iClear < iSteps);
+  check("INDEX: lifecycle cleanup BEFORE the steps", iClear > 0 && iClear < iSteps);
   check("INDEX: Schritte verdrahten notify", /runTelegramSessionSteps\(cwd[\s\S]{0,400}ctx\.ui\.notify/.test(src));
   check("INDEX: Auto-Pairing als Chat-Nachricht (triggerTurn false + Renderer)",
     src.includes("pi.sendMessage(apMsg, { triggerTurn: false })") && src.includes("registerMessageRenderer(PAIRING_CHAT_TYPE"));
-  check("INDEX: keine Dedup-Bedingung (reload/new zeigen bewusst erneut)",
+  check("INDEX: no Dedup-Bedingung (reload/new zeigen bewusst erneut)",
     !src.includes("pairingAlreadyShown"));
-  check("INDEX: kein Widget für die neue Anzeige (nur altes Cleanup)",
+  check("INDEX: no Widget for the new Anzeige (only old Cleanup)",
     !src.includes("setPairingWidget") && src.includes("clearTelegramWidget(telegramWidgetDispose"));
-  check("INDEX: kein Poller-Stopp bei session_shutdown",
+  check("INDEX: no Poller-Stopp with session_shutdown",
     !/session_shutdown[\s\S]{0,400}(stopTelegram|killPoller|stopPoller)/.test(src));
   const shutdown = src.slice(src.indexOf('pi.on("session_shutdown"'));
-  check("INDEX: session_shutdown räumt Widget-Listener ab", shutdown.includes("telegramWidgetDispose"));
+  check("INDEX: session_shutdown cleans up the widget listener", shutdown.includes("telegramWidgetDispose"));
 }
 
 console.log(failures === 0 ? "\nALL TESTS PASSED" : `\n${failures} TEST(S) FAILED`);

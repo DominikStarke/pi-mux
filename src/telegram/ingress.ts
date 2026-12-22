@@ -36,7 +36,7 @@ export function createTelegramIngressHandler(deps: IngressDeps) {
     const tg = body?.telegram && typeof body.telegram === "object" ? body.telegram : null;
     const chatId = tg?.chat_id != null ? String(tg.chat_id) : null;
 
-    // Payload-Validierung: klare Fehler statt stiller Drops.
+// Payload validation: clear errors instead of silent drops.
     if (!id) return json(res, 400, { ok: false, error: "id required (tg-<update_id>)" });
     if (!to) return json(res, 400, { ok: false, error: "to (target agent name/uuid) required" });
     if (!text) return json(res, 400, { ok: false, error: "text required" });

@@ -39,7 +39,7 @@ Task name: `[A-Za-z0-9._:-]`, max. 64 characters, **no slashes/`..`**
 The section headings below are literal format keys written by the tool
 (the legacy German key `## Offene-Punkte` is still **readable** — loads
 normalize it to `## Open-Points`); the placeholder strings
-`(keine)` / `(leer)` are likewise part of the format.
+`(none)` / `(empty)` are likewise part of the format.
 ```markdown
 # Handoff: <task>
 
@@ -65,7 +65,7 @@ normalize it to `## Open-Points`); the placeholder strings
 - src/example.ts:10-20
 - docs/spec-phase-c.md
 ```
-Empty sections get `(keine)` / `(leer)` as placeholders.
+Empty sections get `(none)` / `(empty)` as placeholders.
 
 ## Tools (pi)
 | Tool | Parameters | Effect |

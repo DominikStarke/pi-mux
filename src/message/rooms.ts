@@ -11,7 +11,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const ROOM_NAME_RE = /^[\w][\w.-]*$/; // keine Slashes/Sonderzeichen (Dateiname)
+const ROOM_NAME_RE = /^[\w][\w.-]*$/; // no slashes/special characters (file name)
 
 function roomFile(cwd: string, room: string): string {
   return path.join(cwd, ".mux", "rooms", `${room}.json`);
@@ -28,7 +28,7 @@ export function joinRooms(cwd: string, name: string, rooms: string[]): void {
       const file = roomFile(cwd, r);
       let members: string[] = [];
       try { const doc = JSON.parse(fs.readFileSync(file, "utf8")); if (Array.isArray(doc?.members)) members = doc.members.map(String); } catch { /* leer */ }
-      if (members.includes(name)) continue; // dedup — nichts zu tun
+if (members.includes(name)) continue; // dedup — nothing to do
       members.push(name);
       members.sort();
       const tmp = `${file}.tmp`;
@@ -41,7 +41,7 @@ export function joinRooms(cwd: string, name: string, rooms: string[]): void {
 
 /** Resolve a #room target: members from <cwd>/.mux/rooms/<room>.json, without
  *  the sender itself. Pure (fs only) — errors as { ok:false, error }.
- *  Unbekannter Raum (Datei fehlt/leer) → Fehler „unknown room #name". */
+ *  An unknown room (file missing/empty) → the error "unknown room #name". */
 export function expandRoomTarget(cwd: string, room: string, selfName: string): { ok: true; members: string[] } | { ok: false; error: string } {
   const r = String(room ?? "").trim();
   if (!ROOM_NAME_RE.test(r)) return { ok: false, error: `invalid room name '#${room}'` };

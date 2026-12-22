@@ -98,7 +98,7 @@ export function registerTalk(pi: any, getSession: () => SessionInfo | null, Type
               const st = statusMap[x.name];
               const status = st ? ` [${st.state}${st.since ? ` since ${age(st.since)}` : ""}]` : "";
               // Context usage: fresh values directly, older ones (>15 min) as
-              // LETZTER BEKANNTER Wert mit `· stale` markiert (idle Agents sollen
+// the LAST KNOWN value marked with `· stale` (idle agents should
               // they keep their display). Missing/invalid (no window, all null)
               // ⇒ Feld weg — nie ein Fehler.
               const usageMeta = st?.usage;

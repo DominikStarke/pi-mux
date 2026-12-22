@@ -492,7 +492,7 @@ export function unbindGroup(cwd: string, opts: { dir?: string; space?: string; c
   const claimRes = disableChatResult(space, chatId, "unbound", dir);
   // 2) File-based tombstone (survives registry rebuilds).
   addDisabledChat(cwd, chatId, "unbound");
-  // 3) Legacy-Bindung bleibt deaktiviert (kein automatischer Fallback).
+// 3) The legacy binding stays disabled (no automatic fallback).
   const legacy = readWorkspacePairing(cwd, space);
   if (legacy && legacy.chatId !== chatId) {
     addDisabledChat(cwd, legacy.chatId, "unbound-legacy");

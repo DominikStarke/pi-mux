@@ -148,7 +148,7 @@ export function mutateRegistry<T>(dir: string, fn: (reg: Registry) => T): { ok: 
   }
 }
 
-// ─── Workspace-Registrierung ──────────────────────────────────────────────────
+// ─── Workspace registration ───────────────────────────────────────────────
 
 /** Publish a workspace entry (the router reads it on every pass). */
 export function registerWorkspace(cwd: string, info: { space: string; routeTo?: string; tokenHash: string; pid?: number }, dir = defaultRegistryDir()): boolean {
@@ -226,7 +226,7 @@ export function restoreChatClaim(chatId: string, claim: ChatClaim | null, dir = 
 
 /** Disable a workspace's legacy claim (after the group confirm): the global
  *  chat is no longer delivered inbound. Only for the workspace's own space. */
-/** Ergebnis-Detail: "disabled" (getroffen), "absent" (kein Claim), "failed". */
+/** Result detail: "disabled" (hit), "absent" (no claim), "failed". */
 export function disableChatResult(space: string, chatId: string, reason = "superseded-by-group", dir = defaultRegistryDir()): "disabled" | "absent" | "failed" {
   const chat = String(chatId ?? "").trim();
   if (!chat) return "failed";
@@ -338,7 +338,7 @@ export function lookupPairToken(token: unknown, dir = defaultRegistryDir()): Tok
   return entry;
 }
 
-// ─── Zentraler Offset + Migrationsentscheidung ────────────────────────────────
+// ─── Central offset + migration decision ─────────────────────────────────
 
 export function readCentralOffset(dir = defaultRegistryDir()): number | null {
   const n = Number(readJson(centralOffsetFile(dir))?.offset);
@@ -378,9 +378,9 @@ export type OffsetDecision =
 
 /**
  * Start offset for the router — deliberately NOT `max()` over all workspaces.
- *  1. explizite Migrationsentscheidung vorhanden → dieser Offset;
+ *  1. an explicit migration decision exists → this offset;
  *  2. otherwise take over the active/known legacy lock holder offset exactly (M1);
- *  3. sonst FAIL-CLOSED: Diagnosis + explizite Entscheidung verlangen
+ *  3. otherwise FAIL-CLOSED: diagnosis + an explicit decision required
  *     (`TELEGRAM_OFFSET_MIGRATION=skip-backlog|replay` bzw. Reset-Tool).
  * `legacyCwd` comes from the starter (known from the lock file at handover).
  */
@@ -401,7 +401,7 @@ export function decideStartOffset(opts: { legacyCwd?: string | null; dir?: strin
   return { ok: false, reason: "migration-required", candidates };
 }
 
-/** Explizite Migrationsentscheidung schreiben (Reset-Tool / Env-Ausdruck).
+/** Write an explicit migration decision (reset tool / env expression).
  *  Allowed modes: "skip-backlog" (drop the backlog, continue from now on) and
  *  "replay" (offset 0 — Telegram caps at ~24h, dedup catches duplicates). */
 export function applyOffsetMigration(mode: unknown, opts: { dir?: string; legacyCwd?: string | null } = {}): { ok: boolean; error?: string } {

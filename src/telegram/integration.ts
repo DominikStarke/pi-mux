@@ -51,7 +51,7 @@ export function startTelegramPoller(cwd: string, opts?: PollerStartOptions): Pol
   const poll = opts?.poll ?? process.env.TELEGRAM_POLL;
   const ensure = opts?.ensureImpl ?? ensurePoller;
 
-  // Opt-out: komplett still — kein Starteraufruf, keine Meldung.
+// Opt-out: completely silent — no starter call, no message.
   if (poll !== "1") return { ok: false, skipped: true };
 
   // Opt-in without a token is an incomplete configuration → warning.
@@ -102,7 +102,7 @@ export type SessionStepsOpts = {
   pollerImpl?: (cwd: string) => PollerStartOutcome;
   /** Widget state (default pairingWidgetState) — injectable for tests. */
   widgetStateImpl?: (cwd: string) => Promise<WidgetState>;
-  /** getUsername-Injection (Tests: kein echtes getMe). */
+/** getUsername injection (tests: no real getMe). */
   getUsername?: () => Promise<string | null>;
   /** Global directory for registry/claims (default: globalLockDir). */
   globalDir?: string;
