@@ -12,7 +12,7 @@ import {
   createGroupStart, peekGroupStart, consumeGroupStart, markGroupProposed, readGroupStartState,
   readGroupBinding, confirmGroupBinding, ensureGroupStart, groupOnboardingState, legacyStatus,
   checkGroupMembership, GROUP_START_ADMIN_PARAMS, startTokenHashRef, syncWorkspaceClaims,
-  readDisabledChats, disabledChatReason, disabledChatsFile,
+  readDisabledChats, disabledChatReason, disabledChatsFile, unbindGroup, addDisabledChat,
 } from "../src/telegram/group.ts";
 
 let failures = 0;
@@ -397,6 +397,53 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
   check("TOMB-SYNC: fremder sync ohne disabled:false → bleibt disabled",
     readRegistry(d).chats[OLD].disabled === true && readRegistry(d).chats[OLD].disabledReason === "user-reset");
 }
+
+// ─── 9. unbindGroup: Offboarding ohne Legacy-Fallback ────────────────────────
+{
+  const dir = mk();
+  // Ohne Bindung → Fehler.
+  const empty = mk();
+  check("UNBIND: ohne Bindung → Fehler", unbindGroup(empty, { dir }).ok === false && /no group binding/.test(unbindGroup(empty, { dir }).error ?? ""));
+
+  // Mit Bindung: Datei weg, Claim disabled (+ Tombstone), Legacy bleibt aus.
+  const cwd = mk(); const space = computeSpaceId(cwd);
+  createPairing(cwd);
+  const ps = readPairingState(cwd); consumePairing(cwd, ps.token); markPairingProposed(cwd, "-424242");
+  confirmPairing(cwd, "-424242", space);
+  syncWorkspaceClaims(cwd, { dir });
+  const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-700");
+  await confirmGroupBinding(cwd, "-700", { dir, membershipCheck: async () => ({ ok: true, member: true }) });
+  check("UNBIND: Voraussetzung (Bindung + disabled Legacy)", readGroupBinding(cwd)?.chatId === "-700" && legacyStatus(cwd).legacyDisabled === true);
+
+  const wrong = unbindGroup(cwd, { dir, chatId: "-999" });
+  check("UNBIND: falscher chat_id → Fehler", wrong.ok === false && /is not the bound group/.test(wrong.error ?? ""));
+
+  const res = unbindGroup(cwd, { dir });
+  check("UNBIND: Erfolg mit chatId", res.ok === true && res.chatId === "-700", JSON.stringify(res));
+  check("UNBIND: Bindungs-Datei weg", readGroupBinding(cwd) === null && !fs.existsSync(path.join(cwd, ".mux", "telegram-group.json")));
+  check("UNBIND: Gruppen-Claim disabled (nicht gelöscht)", (() => { const r = resolveChat("-700", dir); return r.ok === false && r.reason === "disabled" && readRegistry(dir).chats["-700"].disabledReason === "unbound"; })());
+  check("UNBIND: Tombstone für den Gruppen-Chat", disabledChatReason(cwd, "-700") === "unbound");
+  check("UNBIND: Legacy-Chat bleibt deaktiviert (Tombstone + Claim)", disabledChatReason(cwd, "-424242") === "unbound-legacy" && resolveChat("-424242", dir).reason === "disabled");
+  check("UNBIND: legacyStatus meldet deaktiviert", legacyStatus(cwd).legacyDisabled === true && legacyStatus(cwd).groupChatId === null);
+
+  // Ein Session-Start (Claim-Sync) reaktiviert NICHTS.
+  syncWorkspaceClaims(cwd, { dir });
+  check("UNBIND: syncWorkspaceClaims reaktiviert keinen Chat", resolveChat("-700", dir).reason === "disabled" && resolveChat("-424242", dir).reason === "disabled");
+
+  // Danach: erneutes Onboarding möglich (frischer Link), Bindung wieder herstellbar.
+  const after = await ensureGroupStart(cwd, { dir, getUsername: async () => "muxbot" });
+  check("UNBIND: Onboarding danach verfügbar", after.status === "link" && /startgroup=/.test(after.link ?? ""), JSON.stringify(after));
+  const st2 = createGroupStart(cwd); consumeGroupStart(cwd, st2.token); markGroupProposed(cwd, "-700");
+  // Der Claim ist disabled (eigener Workspace) → Re-Confirm muss ihn heben können.
+  const re = await confirmGroupBinding(cwd, "-700", { dir, membershipCheck: async () => ({ ok: true, member: true }) });
+  check("UNBIND: Re-Bindung möglich (eigener Workspace hebt disabled)", re.ok === true && readGroupBinding(cwd)?.chatId === "-700");
+
+  // addDisabledChat ist idempotent/dedup.
+  const cw = mk();
+  addDisabledChat(cw, "-1", "a"); addDisabledChat(cw, "-1", "b"); addDisabledChat(cw, "  ", "x");
+  check("UNBIND: addDisabledChat dedup + lehnt leere ids ab", JSON.stringify(readDisabledChats(cw)) === JSON.stringify([{ chatId: "-1", reason: "a" }]), JSON.stringify(readDisabledChats(cw)));
+}
+
 
 console.log(failures === 0 ? "\nALL GROUP TESTS PASSED" : `\n${failures} GROUP TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

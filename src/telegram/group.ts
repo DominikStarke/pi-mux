@@ -440,6 +440,12 @@ export async function groupOnboardingState(cwd: string, opts?: {
 }
 
 /** Outbound-/Inbound-Sicht eines Workspaces auf seinen (Legacy-)Chat. */
+/** Kurzfaktor für Diagnosen: Token-Hash (nie der Roh-Token). */
+export function startTokenHashRef(cwd: string): string | null {
+  const st = readGroupStartState(cwd);
+  return st?.token ? tokenIndexHash(st.token) : null;
+}
+
 export function legacyStatus(cwd: string, space?: string): { legacyChatId: string | null; groupChatId: string | null; legacyDisabled: boolean } {
   const s = space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
   const legacy = readWorkspacePairing(cwd, s);
