@@ -19,6 +19,7 @@ tools:
   - telegram_pairing_start
   - telegram_pairing_confirm
   - telegram_group_confirm
+  - telegram_group_unbind
 prompt: |
   # Role: orchestrator
 

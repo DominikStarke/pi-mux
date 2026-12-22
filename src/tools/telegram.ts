@@ -16,7 +16,7 @@ import {
 import { generatePairingQr } from "../telegram/qr.ts";
 import { tgApi } from "../telegram/api.ts";
 import { workspaceSpace } from "../telegram/autopair.ts";
-import { readGroupBinding, confirmGroupBinding, disabledChatReason } from "../telegram/group.ts";
+import { readGroupBinding, confirmGroupBinding, unbindGroup, disabledChatReason } from "../telegram/group.ts";
 import { resolveChat } from "../telegram/registry.ts";
 import { computeSpaceId } from "../message/session.ts";
 
@@ -293,6 +293,32 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
       return res.ok
         ? { content: [{ type: "text", text: `Group ${String(input.chat_id)} bound to this workspace — messages and replies go to that group only.` }], details: { ok: true, chat_id: String(input.chat_id) } }
         : { content: [{ type: "text", text: `Group confirm failed: ${res.error}.` }], details: {} };
+    },
+  });
+
+  pi.registerTool({
+    name: "telegram_group_unbind",
+    label: "Telegram Group Unbind",
+    description:
+      "Remove this workspace's Telegram group binding. Afterwards the workspace is back in group " +
+      "onboarding (the start-group link/QR reappears on /new and /reload) and the legacy global chat " +
+      "stays DISABLED — there is no silent fallback. The group chat claim is disabled (not deleted) " +
+      "so no other workspace can take it over. Optional chat_id for safety.",
+    promptSnippet: "Unbind this workspace's Telegram group (returns it to onboarding, no legacy fallback)",
+    parameters: Type?.Object({
+      chat_id: opt(Type?.String({ description: "Optional: the group chat id that should be unbound (safety check against unbinding the wrong workspace binding)" })),
+    }),
+    async execute(_id, input: any) {
+      const res = unbindGroup(cwd(), { chat_id: input?.chat_id });
+      if (!res.ok) return { content: [{ type: "text", text: `Group unbind failed: ${res.error}.` }], details: {} };
+      return {
+        content: [{
+          type: "text",
+          text: `Group ${res.chatId} unbound — this workspace is back in group onboarding; the legacy chat stays disabled (no fallback).` +
+                (res.note ? ` Note: ${res.note}` : ""),
+        }],
+        details: { ok: true, chat_id: res.chatId },
+      };
     },
   });
 

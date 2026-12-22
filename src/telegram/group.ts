@@ -125,6 +125,27 @@ export function readDisabledChats(cwd: string): DisabledChat[] {
   return out;
 }
 
+/**
+ * Tombstone setzen/ergänzen (atomic merge, dedup). Wird von `unbindGroup`
+ * benutzt: eine Disabled-Sperre überlebt einen Registry-Rebuild und wird bei
+ * jedem Session-Start als disabled-Claim gespiegelt. Entfernen bleibt bewusst
+ * nur manuell (Datei) — kein Tool hebt eine Sperre still auf.
+ */
+export function addDisabledChat(cwd: string, chatId: unknown, reason: string): boolean {
+  const chat = validChatIdRef(chatId);
+  if (!chat) return false;
+  try {
+    const doc = readJson(disabledChatsFile(cwd));
+    const existing = doc && Array.isArray(doc.chats) ? doc.chats : [];
+    const chats = existing
+      .filter((e: any) => e && typeof e === "object" && validChatIdRef((e as any).chatId))
+      .map((e: any) => ({ chatId: validChatIdRef((e as any).chatId)!, reason: String((e as any).reason ?? "user-reset") }));
+    if (!chats.some((c) => c.chatId === chat)) chats.push({ chatId: chat, reason: String(reason || "user-reset") });
+    writeJsonAtomic(disabledChatsFile(cwd), { chats });
+    return true;
+  } catch { return false; }
+}
+
 /** Ist der Chat durch einen Tombstone gesperrt? (rein lesend, nie werfen) */
 export function disabledChatReason(cwd: string, chatId: unknown): string | null {
   const want = validChatIdRef(chatId);
@@ -423,29 +444,70 @@ export function legacyStatus(cwd: string, space?: string): { legacyChatId: strin
   const s = space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
   const legacy = readWorkspacePairing(cwd, s);
   const binding = readGroupBinding(cwd, s);
+  // Disabled gilt sowohl durch die Gruppen-Bindung (superseded) als auch durch
+  // einen Tombstone (z.B. nach unbindGroup) — beides ist kein Fallback-Pfad.
+  const tombstoned = !!legacy && !!disabledChatReason(cwd, legacy.chatId);
   return {
     legacyChatId: legacy?.chatId ?? null,
     groupChatId: binding?.chatId ?? null,
-    legacyDisabled: !!binding && !!legacy && legacy.chatId !== binding.chatId,
+    legacyDisabled: (!!binding && !!legacy && legacy.chatId !== binding.chatId) || tombstoned,
   };
 }
 
-/** Kurzfaktor für Diagnosen: Token-Hash (nie der Roh-Token). */
-export function startTokenHashRef(cwd: string): string | null {
-  const st = readGroupStartState(cwd);
-  return st?.token ? tokenIndexHash(st.token) : null;
-}
-
-export type ClaimSyncResult = { group?: string; legacy?: string; collision?: boolean; space?: string; error?: string; disabled?: string[] };
+export type UnbindResult = { ok: boolean; chatId?: string; error?: string; note?: string };
 
 /**
- * Claims aus den Workspace-DATEIEN spiegeln (bei Session-Start/Confirm) —
- * die Registry leitet ihre Zustände nie aus Registrierungsreihenfolge ab:
- *  1. bestätigte Gruppen-Bindung (space-validiert) ⇒ Claim kind=group;
- *  2. sonst die space-validierte Legacy-Pairing-Bindung ⇒ Claim kind=private.
- * Ein Chat, den bereits ein anderer Workspace claimt, macht den Chat ambivalent
- * (default-deny für alle) — kein last-/first-writer.
+ * Gruppen-Bindung des Workspaces aufheben (Offboarding).
+ *
+ * Bewusste Entscheidungen:
+ *  - Der Registry-Claim wird **deaktiviert**, nicht gelöscht (`disableChatResult`
+ *    mit Reason `unbound`): ein gelöschter Claim würde es einem fremden Workspace
+ *    ermöglichen, den Chat sofort zu übernehmen. Disabled + Tombstone verhindern
+ *    das auch nach einem Registry-Rebuild.
+ *  - zusätzlich ein Disabled-Tombstone (`.mux/telegram-disabled-chats.json`,
+ *    Reason `unbound`), damit die Sperre Datei-basiert überlebt.
+ *  - Die Legacy-Bindung (`.mux/telegram-workspace.json`) wird NICHT gelöscht und
+ *    NICHT re-aktiviert: ihr Chat bekommt einen Tombstone (`unbound-legacy`) —
+ *    es gibt nach dem Unbind keinen stillen Fallback auf den alten globalen Chat.
+ *  - Bindungs- und Start-Datei werden entfernt, der Start-Token-Index-Eintrag
+ *    geraumt → der Workspace ist wieder im Onboarding-Zustand (/reload zeigt
+ *    den Gruppen-Link erneut).
  */
+export function unbindGroup(cwd: string, opts: { dir?: string; space?: string; chatId?: unknown } = {}): UnbindResult {
+  const dir = opts.dir ?? defaultRegistryDir();
+  const space = opts.space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
+  const binding = readGroupBinding(cwd, space);
+  if (!binding) return { ok: false, error: "no group binding for this workspace" };
+  const want = validId(opts.chatId);
+  if (want && want !== binding.chatId) return { ok: false, error: `chat ${want} is not the bound group (${binding.chatId})` };
+  const chatId = binding.chatId;
+  const startState = readGroupStartState(cwd);
+
+  // 1) Registry-Claim deaktivieren (nicht löschen — keine fremde Übernahme).
+  const claimRes = disableChatResult(space, chatId, "unbound", dir);
+  // 2) Datei-basierter Tombstone (überlebt Registry-Rebuilds).
+  addDisabledChat(cwd, chatId, "unbound");
+  // 3) Legacy-Bindung bleibt deaktiviert (kein automatischer Fallback).
+  const legacy = readWorkspacePairing(cwd, space);
+  if (legacy && legacy.chatId !== chatId) {
+    addDisabledChat(cwd, legacy.chatId, "unbound-legacy");
+    disableChatResult(space, legacy.chatId, "unbound-legacy", dir);
+  }
+  // 4) Bindung + Start-State entfernen, Token-Index räumen.
+  try {
+    fs.rmSync(groupBindingFile(cwd), { force: true });
+    fs.rmSync(groupStartFile(cwd), { force: true });
+  } catch (e: any) {
+    return { ok: false, error: `binding files could not be removed: ${String(e?.message ?? e)}` };
+  }
+  if (startState?.token) removeStartToken(startState.token, dir);
+
+  return {
+    ok: true, chatId,
+    ...(claimRes === "failed" ? { note: "chat claim belongs to another workspace or is ambiguous — it was left untouched (only the local binding and the tombstones were written)" } : {}),
+  };
+}
+
 export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: string } = {}): ClaimSyncResult {
   const dir = opts.dir ?? defaultRegistryDir();
   const space = opts.space ?? computeSpaceId(path.resolve(String(cwd ?? "")));
