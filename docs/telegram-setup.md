@@ -183,6 +183,14 @@ pollt und verteilt pro `chat_id` an den richtigen Workspace
 6. Bei jedem `/new`/`/reload` wird die Bindung geprüft (Router lebt, Bot noch
    Mitglied, Claim gültig) — Fehler erscheinen als Warnung.
 
+**Gruppe wieder lösen (Offboarding):** `telegram_group_unbind` hebt die Bindung
+dieses Workspaces auf. Der Chat-Claim wird dabei **deaktiviert** (nicht gelöscht)
+und zusätzlich als Tombstone in `.mux/telegram-disabled-chats.json` festgehalten,
+damit kein anderer Workspace den Chat übernimmt; die alte globale Chat-Bindung
+bleibt deaktiviert (kein stiller Fallback). Der Workspace ist danach wieder im
+Onboarding-Zustand — `/new`/`/reload` zeigen den Start-Group-Link erneut. Eine
+Tombstone-Sperre hebt nur manuell auf (Eintrag aus der Datei entfernen).
+
 **Rollback auf den privaten Chat-Flow:** `TELEGRAM_GROUP_MODE=0` — dann läuft
 das private Auto-Pairing wie bisher und das Gruppen-Onboarding entfällt.
 

@@ -474,5 +474,58 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   }
 }
 
+
+// ─── Review: telegram_group_unbind (Tool-Ebene) ────────────────────────────────
+{
+  const cwd = mkCwd(); const prevCwd = process.cwd(); process.chdir(cwd);
+  const realFetch = globalThis.fetch;
+  const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
+  const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
+  const saved = { tok: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, gdir: process.env.MUX_TELEGRAM_LOCK_DIR, gm: process.env.TELEGRAM_GROUP_MODE };
+  const { routerDirForToken } = await import("../src/telegram/registry.ts");
+  const gdir = routerDirForToken("UNBINDTOKEN", mkCwd());
+  process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdir);
+  process.env.TELEGRAM_BOT_TOKEN = "UNBINDTOKEN";
+  process.env.TELEGRAM_CHAT_ID = "-424242"; // Legacy-Default — darf nach Unbind nicht mehr wirken
+  process.env.TELEGRAM_GROUP_MODE = "1";
+  const pi = mkPi(); registerTelegramTools(pi, TypeStub);
+  check("UNBIND-TOOL: registriert", !!pi.tools.telegram_group_unbind);
+  // Der TypeStub dieser Suite kennt kein Type.Optional — geprüft wird, dass der
+  // Parameter existiert und der Aufruf OHNE chat_id funktioniert (siehe u1).
+  check("UNBIND-TOOL: chat_id-Parameter vorhanden (optional im echten Schema)", !!pi.tools.telegram_group_unbind.parameters?.chat_id);
+
+  // Ohne Bindung → Fehler.
+  const none = await pi.tools.telegram_group_unbind.execute("u1", {});
+  check("UNBIND-TOOL: ohne Bindung → Fehlermeldung", none.details?.ok !== true && /Group unbind failed/.test(none.content[0].text), none.content[0].text);
+
+  // Bindung herstellen (Mitgliedschaft genügt) und dann unbinden.
+  const g = await import("../src/telegram/group.ts");
+  const shared = await import("../src/telegram/shared.ts");
+  shared.createPairing(cwd);
+  const ps = shared.readPairingState(cwd); shared.consumePairing(cwd, ps.token); shared.markPairingProposed(cwd, "-424242");
+  shared.confirmPairing(cwd, "-424242", (await import("../src/message/session.ts")).computeSpaceId(cwd));
+  const st = g.createGroupStart(cwd); g.consumeGroupStart(cwd, st.token); g.markGroupProposed(cwd, "-800");
+  globalThis.fetch = async (url) => ({ ok: true, json: async () => (String(url).includes("/getMe") ? { ok: true, result: { id: 5, username: "muxbot" } } : String(url).includes("/getChatMember") ? { ok: true, result: { status: "member" } } : { ok: true, result: { message_id: 1 } }) });
+  const conf = await pi.tools.telegram_group_confirm.execute("u2", { chat_id: "-800" });
+  check("UNBIND-TOOL: Voraussetzung Confirm ok", conf.details?.ok === true, conf.content[0].text);
+  const un = await pi.tools.telegram_group_unbind.execute("u3", {});
+  check("UNBIND-TOOL: Unbind → Erfolg + Chat im Text", un.details?.ok === true && un.details.chat_id === "-800" && /-800/.test(un.content[0].text) && /no fallback|stays disabled/i.test(un.content[0].text), un.content[0].text);
+  check("UNBIND-TOOL: Bindung weg", g.readGroupBinding(cwd) === null);
+  check("UNBIND-TOOL: Legacy bleibt deaktiviert (kein Fallback)", g.legacyStatus(cwd).legacyDisabled === true);
+  const after = await pi.tools.telegram_send.execute("u4", { text: "x" });
+  check("UNBIND-TOOL: Send nach Unbind → deny (kein Legacy-Fallback)", after.details?.ok !== true && /(disabled|not claimed)/.test(after.content[0].text), after.content[0].text);
+  const again = await pi.tools.telegram_group_unbind.execute("u5", {});
+  check("UNBIND-TOOL: doppelter Unbind → Fehler", again.details?.ok !== true && /no group binding/.test(again.content[0].text));
+  // Onboarding ist danach wieder verfügbar.
+  const onb = await g.groupOnboardingState(cwd, { dir: gdir, getUsername: async () => "muxbot", qr: async () => ({ ok: false, error: "x" }) });
+  check("UNBIND-TOOL: Onboarding danach verfügbar", onb.kind === "link", JSON.stringify(onb));
+
+  globalThis.fetch = realFetch;
+  process.chdir(prevCwd);
+  for (const [k, envKey] of Object.entries({ tok: "TELEGRAM_BOT_TOKEN", chat: "TELEGRAM_CHAT_ID", gdir: "MUX_TELEGRAM_LOCK_DIR", gm: "TELEGRAM_GROUP_MODE" })) {
+    if (saved[k] === undefined) delete process.env[envKey]; else process.env[envKey] = saved[k];
+  }
+}
+
 console.log(failures === 0 ? "\nALL TELEGRAM TOOLS TESTS PASSED" : `\n${failures} TELEGRAM TOOLS TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

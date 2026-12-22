@@ -6,6 +6,13 @@ Notable changes to this project (pi-mux + swarm_ctl). Format follows
 Older history (swarm-v1 era, German) lived in the removed archive.
 
 ## [Unreleased]
+### Added — Telegram group unbind (offboarding)
+- `telegram_group_unbind` removes a workspace's group binding: the registry
+  claim is **disabled** (reason `unbound`) plus a disabled tombstone in
+  `.mux/telegram-disabled-chats.json`, so no other workspace can take the chat
+  over. The legacy binding stays disabled (no silent fallback) and the workspace
+  returns to group onboarding.
+
 
 ### Changed — Telegram group confirm checks membership, not admin rights
 - `telegram_group_confirm` verifies that the bot is a **member** of the group

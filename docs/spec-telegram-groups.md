@@ -169,6 +169,26 @@ erlauben. Deshalb liegt die Sperre zusätzlich als Workspace-Tombstone vor:
   Session-Start neu spiegeln lassen. Bewusst ohne Tool — eine Freigabe soll
   nicht durch ein Modell geschehen.
 
+## Unbind (Offboarding)
+
+`telegram_group_unbind` (optional `chat_id` als Sicherheitsprüfung) hebt die
+Gruppen-Bindung des Workspaces auf:
+
+- **Registry-Claim wird deaktiviert, nicht gelöscht** (Reason `unbound`): ein
+  gelöschter Claim würde es einem fremden Workspace ermöglichen, den Chat sofort
+  zu übernehmen. Disabled bleibt dem eigenen Workspace vorbehalten.
+- Zusätzlich ein **Disabled-Tombstone** in `.mux/telegram-disabled-chats.json`
+  (Reason `unbound`): die Sperre überlebt einen Registry-Rebuild und wird bei
+  jedem Session-Start als disabled-Claim gespiegelt. Entfernen bleibt bewusst
+  nur manuell (Datei) — kein Tool hebt eine Sperre still auf.
+- Die **Legacy-Bindung bleibt stehen und wird nicht re-aktiviert**: ihr Chat
+  bekommt einen Tombstone (`unbound-legacy`). Nach dem Unbind gibt es also
+  keinen stillen Fallback auf den alten globalen Chat.
+- Bindungs- und Start-Datei werden entfernt und der Start-Token-Index-Eintrag
+  geräumt → der Workspace ist wieder im **Onboarding-Zustand** (`/new` und
+  `/reload` zeigen den Start-Group-Link erneut). Ein Re-Confirm durch denselben
+  Workspace hebt seinen eigenen disabled-Claim wieder auf.
+
 ## Bot-Rechte: Mitgliedschaft genügt
 
 `telegram_group_confirm` prüft die **Mitgliedschaft** des Bots im Chat
@@ -201,6 +221,7 @@ globalen Chat.
 
 | Tool | Änderung |
 |---|---|
+| `telegram_group_unbind` | hebt die Gruppen-Bindung auf (Claim disabled + Tombstone, Legacy bleibt aus, zurück zum Onboarding) |
 | `telegram_group_confirm` | bestätigt die Gruppen-Proposal (pending + chatId + Space + Bot-Mitgliedschaft; Admin-Rechte nicht erforderlich) |
 | `telegram_send` | Zielauflösung wie oben; Legacy-Chat nach Confirm abgelehnt |
 | `telegram_invite_link` | Default = Gruppen-Bindung (vor `TELEGRAM_CHAT_ID`) |
