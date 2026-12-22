@@ -200,7 +200,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const saved = { tok: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, all: process.env.TELEGRAM_ALLOWED_CHATS, gdir: process.env.MUX_TELEGRAM_LOCK_DIR };
   process.env.MUX_TELEGRAM_LOCK_DIR = mkCwd();
   process.env.TELEGRAM_BOT_TOKEN = T;
-  process.env.TELEGRAM_CHAT_ID = "-424242"; // globaler Legacy-Chat
+  process.env.TELEGRAM_CHAT_ID = "424242"; // globaler Legacy-Chat
   const pi = mkPi(); registerTelegramTools(pi, TypeStub);
   const sends = [];
   const sendFetch = (ok = true) => async (url, init) => {
@@ -212,7 +212,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   // Bestandsfall OHNE Gruppe: Default-Chat bleibt (Regression).
   globalThis.fetch = sendFetch();
   let r = await pi.tools.telegram_send.execute("g1", { text: "hallo" });
-  check("GROUP: ohne Bindung → Default-Chat (Bestand unverändert)", r.details?.ok === true && sends[0]?.chat_id === "-424242", JSON.stringify(sends));
+  check("GROUP: ohne Bindung → Default-Chat (Bestand unverändert)", r.details?.ok === true && sends[0]?.chat_id === "424242", JSON.stringify(sends));
 
   // Legacy-Bindung anlegen + Gruppen-Proposal vorbereiten.
   const shared = await import("../src/telegram/shared.ts");
@@ -220,8 +220,8 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const { computeSpaceId } = await import("../src/message/session.ts");
   shared.createPairing(cwd);
   const ps = shared.readPairingState(cwd);
-  shared.consumePairing(cwd, ps.token); shared.markPairingProposed(cwd, "-424242");
-  shared.confirmPairing(cwd, "-424242", computeSpaceId(cwd));
+  shared.consumePairing(cwd, ps.token); shared.markPairingProposed(cwd, "424242");
+  shared.confirmPairing(cwd, "424242", computeSpaceId(cwd));
   const gs = grp.createGroupStart(cwd); grp.consumeGroupStart(cwd, gs.token); grp.markGroupProposed(cwd, "-700");
 
   globalThis.fetch = async (url) => ({
@@ -243,7 +243,7 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   check("GROUP: Default-Outbound geht an die Gruppe (kein globaler Chat)", r.details?.ok === true && sends.length === 1 && sends[0].chat_id === "-700", JSON.stringify(sends));
   // Expliziter Legacy-Chat → harter Fehler, kein Send.
   sends.length = 0;
-  r = await pi.tools.telegram_send.execute("g5", { text: "legacy", chat_id: "-424242" });
+  r = await pi.tools.telegram_send.execute("g5", { text: "legacy", chat_id: "424242" });
   check("GROUP: Legacy-Chat nach Confirm → Fehler ohne Send (strikt Gruppe)", r.details?.ok !== true && /only that group is used/.test(r.content[0].text) && sends.length === 0, r.content[0].text);
   // Gescheiterter Gruppen-Send → KEIN Retry gegen den globalen Chat.
   sends.length = 0;
@@ -326,8 +326,8 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const gdir = routerDirForToken("CLAIMTOKEN", mkCwd()); // Claims liegen PRO TOKEN
   process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdir);
   process.env.TELEGRAM_BOT_TOKEN = "CLAIMTOKEN";
-  process.env.TELEGRAM_CHAT_ID = "-424242";
-  process.env.TELEGRAM_ALLOWED_CHATS = "-424242";
+  process.env.TELEGRAM_CHAT_ID = "424242";
+  process.env.TELEGRAM_ALLOWED_CHATS = "424242";
   const pi = mkPi(); registerTelegramTools(pi, TypeStub);
   const sends = [];
   globalThis.fetch = async (url, init) => { if (String(url).includes("/sendMessage")) sends.push(JSON.parse(String(init?.body ?? "{}"))); return { ok: true, json: async () => ({ ok: true, result: { message_id: 9 } }) }; };
@@ -335,10 +335,10 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const { claimChat } = await import("../src/telegram/registry.ts");
   const { computeSpaceId } = await import("../src/message/session.ts");
   // Geteilte Env: ein ANDERER Workspace besitzt den globalen Chat.
-  claimChat("/other/ws", { space: "sp-fremd", chatId: "-424242", kind: "private", source: "workspace-file" }, gdir);
+  claimChat("/other/ws", { space: "sp-fremd", chatId: "424242", kind: "private", source: "workspace-file" }, gdir);
   let r = await pi.tools.telegram_send.execute("d1", { text: "aus_env" });
   check("CLAIM-OUT: Default-Ziel gehört fremdem Workspace → deny, kein Send", r.details?.ok !== true && /belongs to another workspace/.test(r.content[0].text) && sends.length === 0, r.content[0].text);
-  r = await pi.tools.telegram_send.execute("d2", { text: "aus_env", chat_id: "-424242" });
+  r = await pi.tools.telegram_send.execute("d2", { text: "aus_env", chat_id: "424242" });
   check("CLAIM-OUT: explizites Ziel fremder Owner → deny", r.details?.ok !== true && /belongs to another workspace/.test(r.content[0].text));
 
   // Ambivalenter Chat (zwei Workspaces) → deny.
@@ -355,16 +355,16 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   const gdir3 = routerDirForToken("CLAIMTOKEN", mkCwd());
   process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdir3);
   const pi3 = mkPi(); registerTelegramTools(pi3, TypeStub);
-  claimChat(cwd, { space: computeSpaceId(cwd), chatId: "-424242", kind: "private", source: "workspace-file" }, gdir3);
+  claimChat(cwd, { space: computeSpaceId(cwd), chatId: "424242", kind: "private", source: "workspace-file" }, gdir3);
   sends.length = 0;
   const r3 = await pi3.tools.telegram_send.execute("d4", { text: "eigener Chat" });
-  check("CLAIM-OUT: eigener Owner → Send wie bisher", r3.details?.ok === true && sends[0]?.chat_id === "-424242");
+  check("CLAIM-OUT: eigener Owner → Send wie bisher", r3.details?.ok === true && sends[0]?.chat_id === "424242");
 
   // Invite nach Legacy-Disable: disabled Claim ⇒ deny.
   const gdir4 = routerDirForToken("CLAIMTOKEN", mkCwd());
   process.env.MUX_TELEGRAM_LOCK_DIR = path.dirname(gdir4);
   const pi4 = mkPi(); registerTelegramTools(pi4, TypeStub);
-  claimChat(cwd, { space: computeSpaceId(cwd), chatId: "-424242", kind: "private", source: "workspace-file", disabled: true, disabledReason: "superseded-by-group" }, gdir4);
+  claimChat(cwd, { space: computeSpaceId(cwd), chatId: "424242", kind: "private", source: "workspace-file", disabled: true, disabledReason: "superseded-by-group" }, gdir4);
   const r4 = await pi4.tools.telegram_invite_link.execute("d5", {});
   check("CLAIM-OUT: Invite gegen disableden Legacy-Chat → deny", r4.details?.ok !== true && /disabled/.test(r4.content[0].text), r4.content[0].text);
 
@@ -372,6 +372,90 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
   process.chdir(prevCwd);
   for (const [k, v] of Object.entries(saved)) {
     const envKey = { tok: "TELEGRAM_BOT_TOKEN", chat: "TELEGRAM_CHAT_ID", all: "TELEGRAM_ALLOWED_CHATS", gdir: "MUX_TELEGRAM_LOCK_DIR" }[k];
+    if (v === undefined) delete process.env[envKey]; else process.env[envKey] = v;
+  }
+}
+
+// ─── Offboarding-Tombstone: ein alter Env-Wert darf einen gelöschten Chat nicht
+//      wieder erlauben (Registry zunächst leer, nur der Workspace-Tombstone). ───
+{
+  const cwd = mkCwd();
+  const prevCwd = process.cwd();
+  process.chdir(cwd);
+  const realFetch = globalThis.fetch;
+  const TypeStub = { Object: (o) => o, String: (o) => ({ type: "string", ...o }) };
+  const mkPi = () => { const tools = {}; return { tools, registerTool: (t) => { tools[t.name] = t; } }; };
+  const reg = await import("../src/telegram/registry.ts");
+  const grp = await import("../src/telegram/group.ts");
+  const OLD = "424242";  // synthetischer Fixture-Chat (alter privater Chat nach Reset)
+  const NEW = "-5001";   // synthetischer Fixture-Chat (neu allowlistet)
+  const saved = { tok: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, all: process.env.TELEGRAM_ALLOWED_CHATS, gdir: process.env.MUX_TELEGRAM_LOCK_DIR, gm: process.env.TELEGRAM_GROUP_MODE };
+  process.env.TELEGRAM_BOT_TOKEN = "TOMBSTONETOKEN";
+  process.env.MUX_TELEGRAM_LOCK_DIR = mkCwd(); // Registry ist leer
+  process.env.TELEGRAM_GROUP_MODE = "0";        // Legacy-Modus: OHNE Sperre wäre der Chat erlaubt
+  process.env.TELEGRAM_CHAT_ID = OLD;
+  process.env.TELEGRAM_ALLOWED_CHATS = `${OLD},${NEW}`;
+  const pi = mkPi(); registerTelegramTools(pi, TypeStub);
+  const dir = reg.routerDirForToken("TOMBSTONETOKEN", process.env.MUX_TELEGRAM_LOCK_DIR);
+  const hits = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    hits.push(u.includes("/sendMessage") ? `send:${JSON.parse(String(init?.body ?? "{}")).chat_id}` : `invite:${JSON.parse(String(init?.body ?? "{}")).chat_id}`);
+    return { ok: true, json: async () => ({ ok: true, result: { message_id: 9, invite_link: "https://t.me/x" } }) };
+  };
+  check("TOMB-OUT: Registry ist zunächst leer", Object.keys(reg.readRegistry(dir).chats).length === 0);
+
+  // Basis: OHNE Tombstone wäre der alte Env-Wert erlaubt (der eigentliche Befund).
+  hits.length = 0;
+  let r = await pi.tools.telegram_send.execute("o1", { text: "alt" });
+  check("TOMB-OUT: ohne Sperre erlaubt der alte Default-Wert (Regressionstrigger)", r.details?.ok === true && hits[0] === `send:${OLD}`, JSON.stringify(hits));
+  hits.length = 0;
+  r = await pi.tools.telegram_send.execute("o2", { text: "alt explizit", chat_id: OLD });
+  check("TOMB-OUT: ohne Sperre erlaubt auch die explizite alte chat_id", r.details?.ok === true && hits[0] === `send:${OLD}`);
+
+  // Sperre anlegen (wie beim user-reset) + bei Session-Start spiegeln.
+  fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
+  fs.writeFileSync(grp.disabledChatsFile(cwd), JSON.stringify({ chats: [{ chatId: OLD, reason: "user-reset" }] }));
+  const sync = grp.syncWorkspaceClaims(cwd, { dir });
+  check("TOMB-OUT: sync spiegelt die Sperre als disabled-Claim",
+    JSON.stringify(sync.disabled) === JSON.stringify([OLD]) && reg.resolveChat(OLD, dir).reason === "disabled", JSON.stringify(sync));
+
+  hits.length = 0;
+  r = await pi.tools.telegram_send.execute("o3", { text: "alt" });
+  check("TOMB-OUT: alter Default-Chat → deny (kein Send)", r.details?.ok !== true && /disabled/.test(r.content[0].text) && hits.length === 0, r.content[0].text);
+  hits.length = 0;
+  r = await pi.tools.telegram_send.execute("o4", { text: "alt explizit", chat_id: OLD });
+  check("TOMB-OUT: explizite alte chat_id → deny (Allowlist-Env hindert nicht)",
+    r.details?.ok !== true && /disabled/.test(r.content[0].text) && hits.length === 0, r.content[0].text);
+  hits.length = 0;
+  const inv = await pi.tools.telegram_invite_link.execute("o5", {});
+  check("TOMB-OUT: Invite gegen den gesperrten Chat → deny", inv.details?.ok !== true && /disabled/.test(inv.content[0].text) && hits.length === 0, inv.content[0].text);
+
+  // Neu allowlistete Chats bleiben erlaubt.
+  hits.length = 0;
+  r = await pi.tools.telegram_send.execute("o6", { text: "neu", chat_id: NEW });
+  check("TOMB-OUT: neuer allowlisteter Chat bleibt erlaubt", r.details?.ok === true && hits[0] === `send:${NEW}`, JSON.stringify(hits));
+
+  // Ungültige Tombstone-Datei wirft nicht — die Registry-Sperre hält weiterhin.
+  fs.writeFileSync(grp.disabledChatsFile(cwd), "{kaputt");
+  let threw = false;
+  try { check("TOMB-OUT: ungültige Datei → Reader liefert leer", grp.readDisabledChats(cwd).length === 0); } catch { threw = true; }
+  check("TOMB-OUT: ungültige Datei wirft nicht", !threw);
+  hits.length = 0;
+  r = await pi.tools.telegram_send.execute("o7", { text: "alt", chat_id: OLD });
+  check("TOMB-OUT: Registry-Sperre hält auch mit ungültiger Datei", r.details?.ok !== true && hits.length === 0, r.content[0].text);
+
+  // Freigabe ist explizit: Eintrag entfernen ⇒ Sperre weg (Registry-Claim bleibt
+  // trotzdem die zweite Ebene — ein Sync ohne disabled:false re-enabled nicht).
+  fs.writeFileSync(grp.disabledChatsFile(cwd), JSON.stringify({ chats: [] }));
+  check("TOMB-OUT: leere Tombstone-Liste → kein deny aus der Datei", grp.disabledChatReason(cwd, OLD) === null);
+  check("TOMB-OUT: Registry-Claim bleibt disabled (kein stills Re-enable durch sync)",
+    grp.syncWorkspaceClaims(cwd, { dir }).error === undefined && reg.resolveChat(OLD, dir).reason === "disabled");
+
+  globalThis.fetch = realFetch;
+  process.chdir(prevCwd);
+  for (const [k, v] of Object.entries(saved)) {
+    const envKey = { tok: "TELEGRAM_BOT_TOKEN", chat: "TELEGRAM_CHAT_ID", all: "TELEGRAM_ALLOWED_CHATS", gdir: "MUX_TELEGRAM_LOCK_DIR", gm: "TELEGRAM_GROUP_MODE" }[k];
     if (v === undefined) delete process.env[envKey]; else process.env[envKey] = v;
   }
 }

@@ -83,6 +83,57 @@ export function readGroupStartState(cwd: string): GroupStartState | null {
   return readJson(groupStartFile(cwd));
 }
 
+// ─── Offboarding-Sperre: disabled-Tombstones (überleben Registry-Rebuilds) ────
+// Ein Reset, der nur die Bindungs-/Pairing-Dateien LÖSCHT, ist keine sichere
+// Sperre: ein alter `TELEGRAM_CHAT_ID`/Allowlist-Env-Wert würde den Chat bei
+// expliziter chat_id wieder erlauben. Deshalb liegt die Sperre zusätzlich als
+// Workspace-Tombstone vor: `<cwd>/.mux/telegram-disabled-chats.json` mit
+//   { "chats": [{ "chatId": "424242", "reason": "user-reset" }] }
+// `syncWorkspaceClaims` spiegelt jeden Eintrag bei JEDEM Session-Start als
+// disabled-Claim (Reason bleibt erhalten) — ein Registry-Rebuild reaktiviert
+// den Chat nicht. Freigabe ist bewusst eine EXPLIZITE Handlung (Eintrag aus der
+// Datei entfernen; es gibt bewusst kein Tool dafür).
+
+export type DisabledChat = { chatId: string; reason: string };
+
+export function disabledChatsFile(cwd: string): string {
+  return path.join(path.resolve(String(cwd ?? "")), ".mux", "telegram-disabled-chats.json");
+}
+
+function validChatIdRef(v: unknown): string | null {
+  const t = String(v ?? "").trim();
+  return t && !/\s/.test(t) ? t : null;
+}
+
+/**
+ * Disabled-Tombstones lesen. Ungültige Einträge werden SICHER IGNORIERT
+ * (fehlende/leere/fremd formatierte chatId, kein Array, kaputte Datei) — die
+ * Datei kippt nie und entfernt niemals eine Sperre.
+ */
+export function readDisabledChats(cwd: string): DisabledChat[] {
+  const doc = readJson(disabledChatsFile(cwd));
+  if (!doc || !Array.isArray(doc.chats)) return [];
+  const out: DisabledChat[] = [];
+  const seen = new Set<string>();
+  for (const entry of doc.chats) {
+    const chatId = validChatIdRef(entry && typeof entry === "object" ? (entry as any).chatId : null);
+    if (!chatId || seen.has(chatId)) continue;
+    seen.add(chatId);
+    const reason = String((entry as any).reason ?? "").trim() || "user-reset";
+    out.push({ chatId, reason });
+  }
+  return out;
+}
+
+/** Ist der Chat durch einen Tombstone gesperrt? (rein lesend, nie werfen) */
+export function disabledChatReason(cwd: string, chatId: unknown): string | null {
+  const want = validChatIdRef(chatId);
+  if (!want) return null;
+  const hit = readDisabledChats(cwd).find((d) => d.chatId === want);
+  return hit ? hit.reason : null;
+}
+
+
 /** Neuen Start-Group-Token erzeugen (atomic; ersetzt einen abgelaufenen/consumed). */
 export function createGroupStart(cwd: string, ttlMs = GROUP_START_TTL_MS): { token: string; expiresAt: number } {
   const token = randomBytes(8).toString("hex");
@@ -377,7 +428,7 @@ export function startTokenHashRef(cwd: string): string | null {
   return st?.token ? tokenIndexHash(st.token) : null;
 }
 
-export type ClaimSyncResult = { group?: string; legacy?: string; collision?: boolean; space?: string; error?: string };
+export type ClaimSyncResult = { group?: string; legacy?: string; collision?: boolean; space?: string; error?: string; disabled?: string[] };
 
 /**
  * Claims aus den Workspace-DATEIEN spiegeln (bei Session-Start/Confirm) —
@@ -410,6 +461,22 @@ export function syncWorkspaceClaims(cwd: string, opts: { dir?: string; space?: s
     out.legacy = legacy.chatId;
     if (!res.ok && res.reason === "collision") out.collision = true;
     if (!res.ok && !res.reason) out.error = `legacy claim failed for ${legacy.chatId}`;
+  }
+  // Offboarding-Sperre: disabled-Tombstones werden bei JEDEM Session-Start als
+  // disabled-Claim gespiegelt (Reason erhalten). Ein Registry-Rebuild oder ein
+  // alter Env-Wert reaktiviert den Chat dadurch NICHT; `claimChat` hebt einen
+  // bestehenden disabled-Claim nie still auf (`disabled !== false`).
+  const tombstones = readDisabledChats(cwd);
+  if (tombstones.length) {
+    const mirrored: string[] = [];
+    for (const t of tombstones) {
+      if (t.chatId === binding?.chatId) continue; // die Gruppe ist bereits oben geclaimt
+      const res = claimChat(cwd, { space, chatId: t.chatId, kind: "private", source: "workspace-file", disabled: true, disabledReason: t.reason }, dir);
+      mirrored.push(t.chatId);
+      if (!res.ok && res.reason === "collision") out.collision = true;
+      if (!res.ok && !res.reason) out.error = `disabled claim failed for ${t.chatId}`;
+    }
+    out.disabled = mirrored;
   }
   return out;
 }

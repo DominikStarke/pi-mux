@@ -7,6 +7,15 @@ Older history (swarm-v1 era, German) lived in the removed archive.
 
 ## [Unreleased]
 
+### Fixed — Telegram offboarding lock survives registry rebuilds
+- Disabled chats are now persisted as workspace tombstones
+  (`.mux/telegram-disabled-chats.json`, `{ chats: [{ chatId, reason }] }`).
+  Deleting a binding file alone was NOT a safe offboarding lock: a stale
+  `TELEGRAM_CHAT_ID`/allowlist env value re-allowed the old chat. `syncWorkspaceClaims`
+  mirrors every tombstone as a disabled claim on every session start, outbound
+  checks the tombstone before any owner/allowlist check, and invalid entries are
+  ignored safely (no throw, never lifts a lock).
+
 ### Added — Telegram workspace groups (shared router)
 - **One shared router per bot token** (`src/telegram/router.ts`): a global
   registry (`src/telegram/registry.ts`) maps `chat_id` → workspace; unknown,

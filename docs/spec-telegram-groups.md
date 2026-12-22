@@ -132,6 +132,35 @@ duales Onboarding). Rollback auf den privaten Flow: `TELEGRAM_GROUP_MODE=0`
 (dann läuft das private Auto-Pairing wie bisher und es gibt kein
 Gruppen-Onboarding).
 
+## Offboarding-Sperre: disabled-Tombstones
+
+**Das Löschen einer Bindung ist KEINE sichere Offboarding-Sperre.** Werden nur
+`telegram-group.json`/`telegram-workspace.json` entfernt, fehlt der Registry-Claim
+zwar — aber ein weiter gesetzter `TELEGRAM_CHAT_ID`-/`TELEGRAM_ALLOWED_CHATS`-Wert
+würde den alten Chat bei expliziter `chat_id` (und im Legacy-Default) wieder
+erlauben. Deshalb liegt die Sperre zusätzlich als Workspace-Tombstone vor:
+
+    <cwd>/.mux/telegram-disabled-chats.json
+    { "chats": [ { "chatId": "424242", "reason": "user-reset" } ] }
+
+- `readDisabledChats(cwd)` / `disabledChatReason(cwd, chatId)` (in
+  `src/telegram/group.ts`) lesen die Datei; ungültige Einträge (kein Array,
+  fehlende/leere/falsch formatierte `chatId`, kaputte Datei) werden **sicher
+  ignoriert** — die Datei wirft nie und hebt niemals eine Sperre auf.
+- `syncWorkspaceClaims` spiegelt jeden Eintrag bei **jedem** Session-Start als
+  disabled-Claim (Quelle `workspace-file`, Reason bleibt erhalten). Ein
+  Registry-Rebuild reaktiviert den Chat dadurch nicht; ein bestehender
+  disabled-Claim wird von `claimChat` weiterhin nie still re-enabled.
+- Outbound (`telegram_send`, `telegram_invite_link`) prüft den Tombstone in
+  `claimDenial` **vor** Owner-/Registry-/Allowlist-Prüfung — für den Default
+  (`TELEGRAM_CHAT_ID`) und die explizite `chat_id` gleichermaßen. Der Router
+  denyed disabled-Claims über `resolveChat` weiterhin vor jeder Zustellung
+  (kein Ingress, kein Reply-Mapping).
+- **Freigabe ist eine explizite Admin-Handlung:** den Eintrag aus
+  `.mux/telegram-disabled-chats.json` entfernen und die Registry beim nächsten
+  Session-Start neu spiegeln lassen. Bewusst ohne Tool — eine Freigabe soll
+  nicht durch ein Modell geschehen.
+
 ## Confirm ist transaktional
 
 `confirmGroupBinding` setzt den Claim zuerst (Kollision ⇒ keine Artefakte) und

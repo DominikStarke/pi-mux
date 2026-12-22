@@ -16,7 +16,7 @@ import {
 import { generatePairingQr } from "../telegram/qr.ts";
 import { tgApi } from "../telegram/api.ts";
 import { workspaceSpace } from "../telegram/autopair.ts";
-import { readGroupBinding, confirmGroupBinding } from "../telegram/group.ts";
+import { readGroupBinding, confirmGroupBinding, disabledChatReason } from "../telegram/group.ts";
 import { resolveChat } from "../telegram/registry.ts";
 import { computeSpaceId } from "../message/session.ts";
 
@@ -65,13 +65,19 @@ export async function sendTelegramMessage(
  * weiterhin in den geteilten globalen Chat senden.
  */
 function claimDenial(cwdDir: string, chatId: string, failClosedOnUnknown = false): string | null {
+  // Offboarding-Sperre ZUERST (vor Owner-/Allowlist-Prüfung): ein disabled-Tombstone
+  // verbietet den Chat auch dann, wenn die Registry gerade geleert ist und der
+  // alte Chat noch in TELEGRAM_CHAT_ID/TELEGRAM_ALLOWED_CHATS steht — für den
+  // Default UND die explizite chat_id gleichermaßen.
+  const tomb = disabledChatReason(cwdDir, chatId);
+  if (tomb) return `chat ${chatId} is disabled for this workspace (${tomb}) — a deleted binding is NOT the offboarding lock; re-enable only by removing the entry from .mux/telegram-disabled-chats.json`;
   const r = resolveChat(chatId);
   if (r.ok) {
     if (r.space !== computeSpaceId(cwdDir)) return `chat ${chatId} belongs to another workspace (owner ${r.space})`;
     return null;
   }
   if (r.reason === "ambiguous") return `chat ${chatId} is claimed by several workspaces (denied)`;
-  if (r.reason === "disabled") return `chat ${chatId} is disabled for this workspace (superseded by the group binding)`;
+  if (r.reason === "disabled") return `chat ${chatId} is disabled for this workspace (${r.claim?.disabledReason ?? "superseded"}) — see .mux/telegram-disabled-chats.json`;
   // Review-Punkt 3: der LEGACY-DEFAULT ist fail-closed, wenn kein Workspace den
   // Chat geclaimt hat — sonst könnte ein Nicht-Owner via TELEGRAM_CHAT_ID weiter
   // in den geteilten globalen Chat senden. Explizit allowlistete Chats bleiben

@@ -12,6 +12,7 @@ import {
   createGroupStart, peekGroupStart, consumeGroupStart, markGroupProposed, readGroupStartState,
   readGroupBinding, confirmGroupBinding, ensureGroupStart, groupOnboardingState, legacyStatus,
   checkGroupAdmin, GROUP_START_ADMIN_PARAMS, startTokenHashRef, syncWorkspaceClaims,
+  readDisabledChats, disabledChatReason, disabledChatsFile,
 } from "../src/telegram/group.ts";
 
 let failures = 0;
@@ -125,30 +126,30 @@ const tgFetch = (handler) => async (url) => {
   const p1 = readGroupStartState(mk()); void p1;
   const { consumePairing, markPairingProposed: markPair } = await import("../src/telegram/shared.ts");
   const pstate = (await import("../src/telegram/shared.ts")).readPairingState(cwd);
-  consumePairing(cwd, pstate.token); markPair(cwd, "-424242");
-  confirmPairing(cwd, "-424242", space);
+  consumePairing(cwd, pstate.token); markPair(cwd, "424242");
+  confirmPairing(cwd, "424242", space);
   syncWorkspaceClaims(cwd, { dir }); // Session-Start-Spiegelung: Legacy-Claim landet in der Registry
-  check("LEGACY: Claim gespiegelt (privater Chat, space-validiert)", readRegistry(dir).chats["-424242"]?.kind === "private" && readRegistry(dir).chats["-424242"].source === "workspace-file");
-  check("LEGACY: Ausgangsstatus Legacy-Bindung", readWorkspacePairing(cwd, space)?.chatId === "-424242" && legacyStatus(cwd).legacyDisabled === false);
+  check("LEGACY: Claim gespiegelt (privater Chat, space-validiert)", readRegistry(dir).chats["424242"]?.kind === "private" && readRegistry(dir).chats["424242"].source === "workspace-file");
+  check("LEGACY: Ausgangsstatus Legacy-Bindung", readWorkspacePairing(cwd, space)?.chatId === "424242" && legacyStatus(cwd).legacyDisabled === false);
   const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-700");
   const res = await confirmGroupBinding(cwd, "-700", { dir, adminCheck: async () => ({ ok: true, admin: true }) });
   check("LEGACY: Confirm ok", res.ok === true);
   const status = legacyStatus(cwd);
-  check("LEGACY: Gruppen-Chat ist Ziel, Legacy deaktiviert", status.groupChatId === "-700" && status.legacyChatId === "-424242" && status.legacyDisabled === true);
-  check("LEGACY: Registry-Claim des globalen Chats disabled", readRegistry(dir).chats["-424242"]?.disabled === true && readRegistry(dir).chats["-424242"].disabledReason === "superseded-by-group");
+  check("LEGACY: Gruppen-Chat ist Ziel, Legacy deaktiviert", status.groupChatId === "-700" && status.legacyChatId === "424242" && status.legacyDisabled === true);
+  check("LEGACY: Registry-Claim des globalen Chats disabled", readRegistry(dir).chats["424242"]?.disabled === true && readRegistry(dir).chats["424242"].disabledReason === "superseded-by-group");
   check("LEGACY: Bindung dokumentiert disabledAt", !!readGroupBinding(cwd)?.legacyDisabled?.chatId && !!readGroupBinding(cwd).legacyDisabled.disabledAt);
   // Zwei Workspaces mit demselben globalen Chat in EINER Registry → Konflikt ⇒ deny.
   const dir3 = mk(); const wsA = mk(); const wsB = mk();
   for (const w of [wsA, wsB]) {
     createPairing(w);
     const ps = (await import("../src/telegram/shared.ts")).readPairingState(w);
-    consumePairing(w, ps.token); markPair(w, "-424242");
-    confirmPairing(w, "-424242", computeSpaceId(w));
+    consumePairing(w, ps.token); markPair(w, "424242");
+    confirmPairing(w, "424242", computeSpaceId(w));
     syncWorkspaceClaims(w, { dir: dir3 });
   }
   check("LEGACY: gleicher Chat in zwei Workspaces → ambiguous (default-deny)",
-    readRegistry(dir3).chats["-424242"].ambiguous === true
-    && (await import("../src/telegram/registry.ts")).resolveChat("-424242", dir3).reason === "ambiguous");
+    readRegistry(dir3).chats["424242"].ambiguous === true
+    && (await import("../src/telegram/registry.ts")).resolveChat("424242", dir3).reason === "ambiguous");
 }
 
 // ─── 5. checkGroupAdmin (fetch gemockt) + Health-Signal-Semantik ─────────────
@@ -195,29 +196,29 @@ const tgFetch = (handler) => async (url) => {
   const dir = mk(); const cwd = mk(); const space = computeSpaceId(cwd);
   createPairing(cwd);
   const ps = readPairingStateLocal(cwd);
-  consumePairing(cwd, ps.token); markPairPair(cwd, "-424242");
-  confirmPairing(cwd, "-424242", space);
+  consumePairing(cwd, ps.token); markPairPair(cwd, "424242");
+  confirmPairing(cwd, "424242", space);
   syncWorkspaceClaims(cwd, { dir });
   const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-888");
   claimChat("/other", { space: "sp-anderer", chatId: "-888", kind: "group", source: "group-binding" }, dir);
   const coll = await confirmGroupBinding(cwd, "-888", { dir, adminCheck: async () => ({ ok: true, admin: true }) });
   check("CONFIRM-FIX: Kollision → Fehler", coll.ok === false && /claimed by another/.test(coll.error ?? ""), coll.error);
   check("CONFIRM-FIX: Kollision → keine Gruppen-Bindung", readGroupBinding(cwd) === null);
-  check("CONFIRM-FIX: Kollision → Legacy bleibt aktiv (kein disable)", legacyStatus(cwd).legacyDisabled === false && readRegistry(dir).chats["-424242"]?.disabled !== true);
+  check("CONFIRM-FIX: Kollision → Legacy bleibt aktiv (kein disable)", legacyStatus(cwd).legacyDisabled === false && readRegistry(dir).chats["424242"]?.disabled !== true);
   check("CONFIRM-FIX: Kollision → Start-State bleibt pending", readGroupStartState(cwd).pending === true);
 
   // (A2) Session-Start nach Confirm re-enabled den deaktivierten Chat nicht.
   const dir2 = mk(); const cwd2 = mk(); const space2 = computeSpaceId(cwd2);
   createPairing(cwd2);
-  const ps2 = readPairingStateLocal(cwd2); consumePairing(cwd2, ps2.token); markPairPair(cwd2, "-424242");
-  confirmPairing(cwd2, "-424242", space2);
+  const ps2 = readPairingStateLocal(cwd2); consumePairing(cwd2, ps2.token); markPairPair(cwd2, "424242");
+  confirmPairing(cwd2, "424242", space2);
   syncWorkspaceClaims(cwd2, { dir: dir2 });
   const st2 = createGroupStart(cwd2); consumeGroupStart(cwd2, st2.token); markGroupProposed(cwd2, "-700");
   await confirmGroupBinding(cwd2, "-700", { dir: dir2, adminCheck: async () => ({ ok: true, admin: true }) });
-  check("SYNC-FIX: nach Confirm disabled", resolveChatLocal("-424242", dir2).reason === "disabled");
+  check("SYNC-FIX: nach Confirm disabled", resolveChatLocal("424242", dir2).reason === "disabled");
   syncWorkspaceClaims(cwd2, { dir: dir2 }); // mehrfach, wie bei jedem Session-Start
   syncWorkspaceClaims(cwd2, { dir: dir2 });
-  check("SYNC-FIX: syncWorkspaceClaims re-enabled NICHT", resolveChatLocal("-424242", dir2).reason === "disabled");
+  check("SYNC-FIX: syncWorkspaceClaims re-enabled NICHT", resolveChatLocal("424242", dir2).reason === "disabled");
   check("SYNC-FIX: Gruppen-Claim bleibt", resolveChatLocal("-700", dir2).ok === true && resolveChatLocal("-700", dir2).space === space2);
 
   // (A3) Admin-Prüfung ohne Token → fail-closed.
@@ -255,8 +256,8 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
   const setup = (dir) => {
     const cwd = mk();
     createPairing(cwd);
-    const ps = readPairingState(cwd); consumePairing(cwd, ps.token); markPairingProposed(cwd, "-424242");
-    confirmPairing(cwd, "-424242", computeSpaceId(cwd));
+    const ps = readPairingState(cwd); consumePairing(cwd, ps.token); markPairingProposed(cwd, "424242");
+    confirmPairing(cwd, "424242", computeSpaceId(cwd));
     syncWorkspaceClaims(cwd, { dir });
     const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-700");
     registerStartToken(st.token, cwd, computeSpaceId(cwd), 10 * 60 * 1000, dir);
@@ -300,8 +301,8 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
   const fresh = (dir) => {
     const cwd = mk();
     createPairing(cwd);
-    const ps = readPairingState(cwd); consumePairing(cwd, ps.token); markPairingProposed(cwd, "-424242");
-    confirmPairing(cwd, "-424242", computeSpaceId(cwd));
+    const ps = readPairingState(cwd); consumePairing(cwd, ps.token); markPairingProposed(cwd, "424242");
+    confirmPairing(cwd, "424242", computeSpaceId(cwd));
     syncWorkspaceClaims(cwd, { dir });
     const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-700");
     return cwd;
@@ -312,7 +313,7 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
   const r1 = await confirmGroupBinding(c1, "-700", { dir: d1, adminCheck: adminYes, disableChatImpl: () => "failed" });
   check("TX: disable-Fehler → ok:false", r1.ok === false && /rolled back/.test(r1.error ?? ""), r1.error);
   check("TX: disable-Fehler → keine Bindung, Gruppen-Claim entfernt", readGroupBinding(c1) === null && readRegistry(d1).chats["-700"] === undefined);
-  check("TX: disable-Fehler → Legacy-Claim wieder aktiv", resolveChat("-424242", d1).ok === true && readRegistry(d1).chats["-424242"].disabled !== true);
+  check("TX: disable-Fehler → Legacy-Claim wieder aktiv", resolveChat("424242", d1).ok === true && readRegistry(d1).chats["424242"].disabled !== true);
   check("TX: disable-Fehler → Start-State bleibt pending", readGroupStartState(c1).pending === true && readGroupStartState(c1).confirmed !== true);
 
   // (1) Token-Index-Fehler ⇒ ebenso Rollback.
@@ -325,29 +326,69 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
   const r3 = await confirmGroupBinding(c3, "-700", { dir: d3, adminCheck: adminYes, onWrite: (f) => { if (f.endsWith("telegram-group.json")) throw new Error("ENOSPC"); } });
   check("TX: Schreibfehler Bindung → ok:false", r3.ok === false && /ENOSPC/.test(r3.error ?? ""), r3.error);
   check("TX: Schreibfehler Bindung → kein Gruppen-Claim zurückgeblieben", readRegistry(d3).chats["-700"] === undefined);
-  check("TX: Schreibfehler Bindung → Legacy bleibt aktiv", resolveChat("-424242", d3).ok === true && readRegistry(d3).chats["-424242"].disabled !== true);
+  check("TX: Schreibfehler Bindung → Legacy bleibt aktiv", resolveChat("424242", d3).ok === true && readRegistry(d3).chats["424242"].disabled !== true);
   check("TX: Schreibfehler Bindung → Start-State pending", readGroupStartState(c3).pending === true);
 
   // (2) Schreibfehler beim Legacy-Rewrite (zweiter Write) ⇒ sauber zurück.
   const d4 = mk(); const c4 = fresh(d4);
   let writes = 0;
   const r4 = await confirmGroupBinding(c4, "-700", { dir: d4, adminCheck: adminYes, onWrite: (f) => { if (f.endsWith("telegram-group.json") && ++writes === 2) throw new Error("EIO"); } });
-  check("TX: Fehler beim Legacy-Rewrite → ok:false + Rollback", r4.ok === false && readGroupBinding(c4) === null && readRegistry(d4).chats["-424242"].disabled !== true);
+  check("TX: Fehler beim Legacy-Rewrite → ok:false + Rollback", r4.ok === false && readGroupBinding(c4) === null && readRegistry(d4).chats["424242"].disabled !== true);
 
   // (2b) Erfolgspfad mit Legacy bleibt korrekt (kein Regressionstrigger).
   const d5 = mk(); const c5 = fresh(d5);
   const okRes = await confirmGroupBinding(c5, "-700", { dir: d5, adminCheck: adminYes });
-  check("TX: Erfolg mit Legacy → Bindung + Legacy disabled", okRes.ok === true && readGroupBinding(c5)?.chatId === "-700" && resolveChat("-424242", d5).reason === "disabled");
+  check("TX: Erfolg mit Legacy → Bindung + Legacy disabled", okRes.ok === true && readGroupBinding(c5)?.chatId === "-700" && resolveChat("424242", d5).reason === "disabled");
 
   // (4) syncWorkspaceClaims meldet Registry-Fehler als Wert (nicht nur Exception).
   const dBad = mk();
   fs.mkdirSync(path.join(dBad, "registry.json")); // Schreibzugriff unmöglich
   const cBad = mk();
   createPairing(cBad);
-  const psBad = readPairingState(cBad); consumePairing(cBad, psBad.token); markPairingProposed(cBad, "-424242");
-  confirmPairing(cBad, "-424242", computeSpaceId(cBad));
+  const psBad = readPairingState(cBad); consumePairing(cBad, psBad.token); markPairingProposed(cBad, "424242");
+  confirmPairing(cBad, "424242", computeSpaceId(cBad));
   const badSync = syncWorkspaceClaims(cBad, { dir: dBad });
   check("SYNC-ERR: Registry-Fehler → error als Rückgabewert", !!badSync.error && /claim failed/.test(badSync.error), JSON.stringify(badSync));
+}
+
+// ─── 9. Offboarding-Sperre: disabled-Tombstones überleben Registry-Rebuilds ────
+{
+  const OLD = "424242"; // der alte (private) Chat nach einem user-reset
+  const writeTomb = (cwd, chats) => {
+    fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".mux", "telegram-disabled-chats.json"), JSON.stringify({ chats }));
+  };
+
+  // (1) Reader/Validator: gültig, ungültige Einträge ignoriert, kaputte Datei wirft nicht.
+  const cw = mk();
+  check("TOMB: ohne Datei → leer (wirft nicht)", readDisabledChats(cw).length === 0);
+  writeTomb(cw, [{ chatId: OLD, reason: "user-reset" }]);
+  check("TOMB: gültiger Eintrag gelesen", JSON.stringify(readDisabledChats(cw)) === JSON.stringify([{ chatId: OLD, reason: "user-reset" }]));
+  check("TOMB: reason fehlt → Default user-reset", (writeTomb(cw, [{ chatId: "-1" }]), readDisabledChats(cw)[0].reason === "user-reset"));
+  fs.writeFileSync(path.join(cw, ".mux", "telegram-disabled-chats.json"), "{kaputt");
+  check("TOMB: kaputte Datei → leer, kein Throw", readDisabledChats(cw).length === 0);
+  fs.writeFileSync(path.join(cw, ".mux", "telegram-disabled-chats.json"), JSON.stringify({ chats: [{ chatId: "  " }, { chatId: "a b" }, null, "x", { chatId: 7 }, { chatId: OLD }, { chatId: OLD }] }));
+  check("TOMB: ungültige Einträge ignoriert (Zahl normalisiert) + Dedup",
+    JSON.stringify(readDisabledChats(cw)) === JSON.stringify([{ chatId: "7", reason: "user-reset" }, { chatId: OLD, reason: "user-reset" }]), JSON.stringify(readDisabledChats(cw)));
+  check("TOMB: disabledChatReason nur für den gespiegelten Chat", disabledChatReason(cw, OLD) === "user-reset" && disabledChatReason(cw, "-1") === null);
+
+  // (2) sync spiegelt als disabled — Registry zunächst LER, danach und mehrfach.
+  const d = mk(); const cwd = mk();
+  writeTomb(cwd, [{ chatId: OLD, reason: "user-reset" }]);
+  check("TOMB-SYNC: Registry ist zunächst leer", Object.keys(readRegistry(d).chats).length === 0);
+  const s1 = syncWorkspaceClaims(cwd, { dir: d });
+  check("TOMB-SYNC: disabled-Liste gemeldet", JSON.stringify(s1.disabled) === JSON.stringify([OLD]) && !s1.error, JSON.stringify(s1));
+  check("TOMB-SYNC: resolveChat → disabled mit Reason",
+    resolveChat(OLD, d).reason === "disabled" && readRegistry(d).chats[OLD].disabledReason === "user-reset");
+  // Registry-Rebuild (Datei weg) → erneuter sync stellt die Sperre wieder her.
+  fs.rmSync(path.join(d, "registry.json"), { force: true });
+  check("TOMB-SYNC: nach Rebuild ist die Registry leer", Object.keys(readRegistry(d).chats).length === 0);
+  syncWorkspaceClaims(cwd, { dir: d }); syncWorkspaceClaims(cwd, { dir: d });
+  check("TOMB-SYNC: wiederholte syncs halten disabled", resolveChat(OLD, d).reason === "disabled");
+  // Ein anderer Workspace darf den Claim nicht still re-enablen (claimChat-Verhalten).
+  claimChat("/anderer", { space: "sp-fremd", chatId: OLD, kind: "private", source: "workspace-file" }, d);
+  check("TOMB-SYNC: fremder sync ohne disabled:false → bleibt disabled",
+    readRegistry(d).chats[OLD].disabled === true && readRegistry(d).chats[OLD].disabledReason === "user-reset");
 }
 
 console.log(failures === 0 ? "\nALL GROUP TESTS PASSED" : `\n${failures} GROUP TEST(S) FAILED`);

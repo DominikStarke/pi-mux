@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { computeSpaceId } from "../src/message/session.ts";
 import { registerWorkspace, claimChat, resolveChat, registerStartToken, registerPairToken, lookupStartToken, lookupPairToken, writeCentralOffset, readCentralOffset, noteChatHealth, OFFSET_SKIP_BACKLOG } from "../src/telegram/registry.ts";
-import { createGroupStart, readGroupStartState } from "../src/telegram/group.ts";
+import { createGroupStart, readGroupStartState, syncWorkspaceClaims, readDisabledChats } from "../src/telegram/group.ts";
 import { createPairing, readPairingState, consumePairing, readWorkspacePairing } from "../src/telegram/shared.ts";
 import { pollRoutedUpdates, checkGroupHealth } from "../src/telegram/router.ts";
 
@@ -251,6 +251,28 @@ const msg = (uid, chatId, text, extra = {}) => ({
   check("HEALTH2: kein State → router-dead", checkGroupHealth(cwd, { dir }).status === "router-dead");
 }
 
+
+// ─── 12. Offboarding-Sperre: gesperrter Chat → kein Ingress, neue Chats weiter ─
+{
+  const OLD = "424242"; const NEW = "-5001"; // synthetische Fixture-Chats
+  const dir = mk(); const ws = mk("rtr-tomb");
+  registerWorkspace(ws, { space: computeSpaceId(ws), routeTo: "orchestrator", tokenHash: "h" }, dir);
+  // Registry ist zunächst leer — nur der Workspace-Tombstone trägt die Sperre.
+  fs.mkdirSync(path.join(ws, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(ws, ".mux", "telegram-disabled-chats.json"), JSON.stringify({ chats: [{ chatId: OLD, reason: "user-reset" }] }));
+  check("TOMB-ROUTER: Reader liest den Tombstone", readDisabledChats(ws)[0]?.chatId === OLD);
+  syncWorkspaceClaims(ws, { dir });
+  claimChat(ws, { space: computeSpaceId(ws), chatId: NEW, kind: "private", source: "workspace-file" }, dir); // neuer, geclaimter Chat
+  check("TOMB-ROUTER: resolveChat → disabled", resolveChat(OLD, dir).reason === "disabled");
+
+  const m = mockFetch([msg(50, OLD, "alter Chat darf nicht ankommen"), msg(51, NEW, "neuer Chat")]);
+  const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: m.f, serverUrl: "http://x", offset: 0 });
+  check("TOMB-ROUTER: nur der neue Chat bekommt Ingress", m.ingresses.length === 1 && m.ingresses[0].telegram.chat_id === NEW && r.delivered === 1, JSON.stringify(m.ingresses));
+  check("TOMB-ROUTER: gesperrter Chat wird übersprungen (Offset weiter)", r.skipped === 1 && readCentralOffset(dir) === 52);
+  check("TOMB-ROUTER: kein Reply-Mapping für den gesperrten Chat",
+    !fs.existsSync(path.join(ws, ".mux", "telegram-replies.json")) ||
+    !Object.keys(JSON.parse(fs.readFileSync(path.join(ws, ".mux", "telegram-replies.json"), "utf8")).entries).some((k) => k.startsWith(`${OLD}:`)));
+}
 
 console.log(failures === 0 ? "\nALL ROUTER TESTS PASSED" : `\n${failures} ROUTER TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
