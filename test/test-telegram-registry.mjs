@@ -110,8 +110,14 @@ const dir = mkDir();
   // M1: aktiver/kennbarer Legacy-Holder → dessen Offset exakt übernehmen.
   const holder = mkDir(); fs.mkdirSync(path.join(holder, ".mux"), { recursive: true });
   fs.writeFileSync(path.join(holder, ".mux", "telegram-offset.json"), JSON.stringify({ offset: 900 }));
-  const m1 = decideStartOffset({ dir: d, legacyCwd: holder });
+  const dFresh = mkDir(); // ohne zentralen Offset → M1 greift
+  const m1 = decideStartOffset({ dir: dFresh, legacyCwd: holder });
   check("M1: Legacy-Holder-Offset exakt übernommen", m1.ok === true && m1.offset === 900 && m1.source === "legacy-holder");
+  check("M1/C9: vorhandener zentraler Offset hat Vorrang vor dem Legacy-Holder", (() => {
+    writeCentralOffset(1234, d);
+    const r = decideStartOffset({ dir: d, legacyCwd: holder });
+    return r.ok === true && r.offset === 1234 && r.source === "central";
+  })());
 
   // M2: kein Holder, keine Entscheidung → FAIL-CLOSED (kein automatisches max()).
   const d2 = mkDir();
