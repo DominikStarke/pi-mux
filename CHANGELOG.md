@@ -7,6 +7,15 @@ Older history (swarm-v1 era, German) lived in the removed archive.
 
 ## [Unreleased]
 
+### Changed — Telegram group confirm checks membership, not admin rights
+- `telegram_group_confirm` verifies that the bot is a **member** of the group
+  (any `getChatMember` status except `left`/`kicked`); admin rights are no
+  longer required. API errors and an empty status stay fail-closed. The group
+  health signal follows the same rule (`bot-not-member`).
+- Receiving every message still needs Telegram privacy mode off (or the bot as
+  admin) — a separate group setting, not part of the confirmation.
+
+
 ### Fixed — Telegram offboarding lock survives registry rebuilds
 - Disabled chats are now persisted as workspace tombstones
   (`.mux/telegram-disabled-chats.json`, `{ chats: [{ chatId, reason }] }`).

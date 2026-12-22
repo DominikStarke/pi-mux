@@ -101,7 +101,8 @@ you:           runs that command yourself — until then no agent process exists
   [docs/spec-handoffs.md](docs/spec-handoffs.md).
 - **Workspace groups (Telegram)** — one shared router per bot token serves all
   workspaces: bind a private group with the `startgroup` link (chat message +
-  QR), confirm it with `telegram_group_confirm`, and from then on messages and
+  QR), confirm it with `telegram_group_confirm` (the bot only has to be a group
+  **member** — admin rights are not required), and from then on messages and
   replies go to that group only — the global chat is disabled for that
   workspace. Convention: [docs/spec-telegram-groups.md](docs/spec-telegram-groups.md).
 - **Message options** — `urgent: false` delivers "when the recipient is free"
@@ -138,6 +139,7 @@ not exist):
 | `telegram_invite_link` | Create an invite link for an existing allowlisted chat (bot must be admin) | [docs/telegram-setup.md](docs/telegram-setup.md) |
 | `telegram_pairing_start` | Short-lived pairing token + deep link (QR via optional local `qrencode`); workspace auto-pairing shows it as an expandable chat message | [docs/telegram-setup.md](docs/telegram-setup.md) |
 | `telegram_pairing_confirm` | Allowlist a chat proposed via pairing (confirmation is mandatory) | [docs/telegram-setup.md](docs/telegram-setup.md) |
+| `telegram_group_confirm` | Bind a proposed **group** to this workspace (checks proposal, chat id, space and bot **membership** — admin rights not required); afterwards only that group is used | [docs/telegram-setup.md](telegram-setup.md) |
 
 > **Note on `web_fetch`:** it does not call the target site directly — it routes
 > the URL through the **Jina Reader** service (`r.jina.ai`), which handles bot

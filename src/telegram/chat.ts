@@ -194,7 +194,7 @@ export function groupChatRenderData(message: any, expanded?: boolean, expandHint
   else lines.push(`QR nicht verfügbar (${d.qrError ?? "qrencode fehlt"}) — bitte den Textlink verwenden.`);
   lines.push("1) Link öffnen / QR scannen");
   lines.push("2) die vorhandene private Gruppe auswählen");
-  lines.push("3) den Bot in dieser Gruppe mit Admin-Rechten hinzufügen");
+  lines.push("3) den Bot in dieser Gruppe als Mitglied hinzufügen (Admin-Rechte nicht nötig)");
   lines.push("4) danach telegram_group_confirm(<chat_id>) ausführen");
   return { headline, lines };
 }

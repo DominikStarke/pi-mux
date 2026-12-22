@@ -9,7 +9,8 @@ Gruppe — der globale Chat ist für diesen Workspace deaktiviert.
 ## Genehmigter User-Flow
 
 ```
-1. User legt die private Gruppe an und fügt den Bot als ADMIN hinzu.
+1. User legt die private Gruppe an und fügt den Bot als MITGLIED hinzu
+   (Admin-Rechte sind nicht erforderlich).
 2. Beim /new bzw. /reload zeigt der Workspace einen Chat-Nachricht + QR:
      https://t.me/<bot>?startgroup=<token>&admin=invite_users+delete_messages
 3. User öffnet den Link, wählt die Gruppe → Telegram liefert IM GRUPPENCHAT
@@ -17,10 +18,10 @@ Gruppe — der globale Chat ist für diesen Workspace deaktiviert.
 4. Der Router erkennt /start <token> über den Hash-Index und schlägt dem
    Owner-Workspace die Gruppe vor.
 5. User/Agent bestätigt: telegram_group_confirm("<chat_id>")
-   → prüft pending + chatId + Space + Bot-Adminrechte → bindet die Gruppe.
+   → prüft pending + chatId + Space + Bot-MITGLIEDSCHAFT → bindet die Gruppe.
 6. Ab jetzt: Nachrichten und Replies nur in dieser Gruppe.
 7. Bei /new und /reload wird die Bindung geprüft (Router lebt, Bot ist noch
-   Admin, Claim gültig) — bei Fehlern eine Warnung, nie ein stiller Rückfall.
+   Mitglied, Claim gültig) — bei Fehlern eine Warnung, nie ein stiller Rückfall.
 ```
 
 ## Architektur
@@ -60,7 +61,7 @@ bleibt in der Workspace-Datei.
   ⇒ default-deny. So bleiben Env-Setups ohne Registry-Claim nutzbar, ohne
   First-/Last-Writer.
 - `my_chat_member` ist **nur** ein Health-Signal (Bot beigetreten/entfernt/
-  Admin entzogen) und niemals eine Bestätigungsquelle; `chat_join_request` ist
+  entfernt) und niemals eine Bestätigungsquelle; `chat_join_request` ist
   bewusst noch nicht behandelt (Folgephase).
 - Offset ist zentral und wird nur nach erfolgreichem Ingress persistiert
   (Redelivery mit derselben `tg-<update_id>`, Client-Dedup bleibt).
@@ -168,6 +169,15 @@ erlauben. Deshalb liegt die Sperre zusätzlich als Workspace-Tombstone vor:
   Session-Start neu spiegeln lassen. Bewusst ohne Tool — eine Freigabe soll
   nicht durch ein Modell geschehen.
 
+## Bot-Rechte: Mitgliedschaft genügt
+
+`telegram_group_confirm` prüft die **Mitgliedschaft** des Bots im Chat
+(`getChatMember`: jeder Status außer `left`/`kicked` — member, administrator,
+creator, …). Admin-Rechte sind **nicht** erforderlich; API-Fehler und ein leerer
+Status bleiben fail-closed. Ob der Bot alle Nachrichten sieht, hängt nur von der
+Telegram-**Privacy-Mode**-Einstellung ab (aus, oder Bot als Admin) — das ist
+separante Gruppen-Konfiguration und ausdrücklich NICHT Teil des Confirms.
+
 ## Confirm ist transaktional
 
 `confirmGroupBinding` setzt den Claim zuerst (Kollision ⇒ keine Artefakte) und
@@ -182,8 +192,8 @@ gespiegelter Claim startet den Router nicht.
 `checkGroupHealth(cwd)` prüft: Bindung vorhanden (space-validiert) → Registry-
 Claim passt (nicht disabled/ambivalent) → Router-State vorhanden, nicht
 `blocked` und ohne `lastError`, frisch und mit lebendem Pid (echter `pidAlive`)
-→ kein `my_chat_member`-Signal „nicht Admin". Zustände: `no-group`,
-`binding-invalid`, `router-dead`, `router-blocked`, `bot-not-admin`. Ein Fehler
+→ kein `my_chat_member`-Signal „Bot ist kein Mitglied mehr". Zustände:
+`no-group`, `binding-invalid`, `router-dead`, `router-blocked`, `bot-not-member`. Ein Fehler
 wird als Warnung an die Session gemeldet; es gibt keinen stillen Rückfall in den
 globalen Chat.
 
@@ -191,7 +201,7 @@ globalen Chat.
 
 | Tool | Änderung |
 |---|---|
-| `telegram_group_confirm` | **neu**: bestätigt die Gruppen-Proposal (pending + chatId + Space + Admin-Rechte) |
+| `telegram_group_confirm` | bestätigt die Gruppen-Proposal (pending + chatId + Space + Bot-Mitgliedschaft; Admin-Rechte nicht erforderlich) |
 | `telegram_send` | Zielauflösung wie oben; Legacy-Chat nach Confirm abgelehnt |
 | `telegram_invite_link` | Default = Gruppen-Bindung (vor `TELEGRAM_CHAT_ID`) |
 | `telegram_pairing_start` / `_confirm` | unverändert (privater Chat-Flow bleibt) |

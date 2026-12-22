@@ -228,13 +228,27 @@ const mkCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), "mux-tg-"));
     ok: true,
     json: async () => (String(url).includes("/getMe")
       ? { ok: true, result: { id: 5, username: "muxbot" } }
-      : String(url).includes("/getChatMember") ? { ok: true, result: { status: "administrator" } } : { ok: true, result: { message_id: 2 } }),
+      : String(url).includes("/getChatMember") ? { ok: true, result: { status: tgStatus } } : { ok: true, result: { message_id: 2 } }),
   });
+  let tgStatus = "member"; // User-Entscheid: Mitgliedschaft genügt, kein Admin nötig
   check("GROUP: telegram_group_confirm registriert", !!pi.tools.telegram_group_confirm);
   const conf = await pi.tools.telegram_group_confirm.execute("g2", { chat_id: "-700" });
   check("GROUP: Confirm bindet die Gruppe", conf.details?.ok === true && conf.details.chat_id === "-700", conf.content[0].text);
   const bad = await pi.tools.telegram_group_confirm.execute("g3", { chat_id: "-999" });
   check("GROUP: Confirm ohne Proposal → Fehlermeldung", bad.details?.ok !== true && /Group confirm failed/.test(bad.content[0].text));
+  // Kein Mitglied (left/kicked) → der Confirm lehnt ab, obwohl die Proposal passt.
+  {
+    const c2 = mkCwd(); const prev2 = process.cwd(); process.chdir(c2);
+    const g = await import("../src/telegram/group.ts");
+    const gs2 = g.createGroupStart(c2); g.consumeGroupStart(c2, gs2.token); g.markGroupProposed(c2, "-711");
+    tgStatus = "left";
+    const left = await pi.tools.telegram_group_confirm.execute("g3b", { chat_id: "-711" });
+    check("GROUP: Confirm bei left/kicked → Fehler (Mitgliedschaft)", left.details?.ok !== true && /not a member/.test(left.content[0].text), left.content[0].text);
+    tgStatus = "administrator";
+    const adm = await pi.tools.telegram_group_confirm.execute("g3c", { chat_id: "-711" });
+    check("GROUP: Confirm bei administrator/creator → ok (Admin nicht erforderlich)", adm.details?.ok === true, adm.content[0].text);
+    process.chdir(prev2);
+  }
 
   // Outbound ohne chat_id → Gruppe, nie der globale Chat.
   sends.length = 0;

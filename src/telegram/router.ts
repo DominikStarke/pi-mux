@@ -147,9 +147,9 @@ export async function pollRoutedUpdates(opts: {
       const chatId = m?.chat?.id != null ? String(m.chat.id) : null;
       const status = String(m?.new_chat_member?.status ?? "");
       if (chatId) {
-        const adminOk = status === "creator" || status === "administrator";
+        // Health-Signal = MITGLIEDSCHAFT (Admin-Rechte sind nicht erforderlich).
         const left = status === "left" || status === "kicked";
-        noteChatHealth(chatId, { adminOk: adminOk && !left, note: left ? `bot ${status}` : status }, dir);
+        noteChatHealth(chatId, { memberOk: !left, note: left ? `bot ${status}` : (status || "unbekannt") }, dir);
       }
       res.processed++; res.skipped++; advance();
       continue;
@@ -177,7 +177,7 @@ export async function pollRoutedUpdates(opts: {
       if (groupOwner) {
         const okIngress = await postIngress(c, {
           id: `tg-${uid}`, space: groupOwner.space, to: routeToFor(dir, groupOwner.space),
-          text: `[Telegram group] Chat ${chatId} hat den Gruppen-Start-Link geöffnet. Mit telegram_group_confirm("${chatId}") bestätigen (prüft Bot-Adminrechte) — bis dahin bleibt die Gruppe ungebunden.`,
+          text: `[Telegram group] Chat ${chatId} hat den Gruppen-Start-Link geöffnet. Mit telegram_group_confirm("${chatId}") bestätigen (prüft Bot-Mitgliedschaft) — bis dahin bleibt die Gruppe ungebunden.`,
           telegram: { chat_id: chatId, message_id: m.message_id ?? null, is_channel_post: kind.includes("channel") },
         });
         if (!okIngress) { res.ok = false; res.error = redactSecret(opts.token, "ingress POST failed (group start)"); return res; }
@@ -247,7 +247,7 @@ export async function pollRoutedUpdates(opts: {
  *  (Registry/Files), injizierbar für Tests. */
 export type GroupHealth = {
   ok: boolean;
-  status: "confirmed-healthy" | "no-group" | "router-dead" | "router-blocked" | "bot-not-admin" | "binding-invalid";
+  status: "confirmed-healthy" | "no-group" | "router-dead" | "router-blocked" | "bot-not-member" | "binding-invalid";
   chatId?: string;
   detail?: string;
 };
@@ -288,8 +288,8 @@ export function checkGroupHealth(cwd: string, opts: {
   }
   // 3) Bot-Rechte (nur wenn ein my_chat_member-Signal vorliegt).
   const health = readChatHealth(chatId, dir);
-  if (health && health.adminOk === false) {
-    return { ok: false, status: "bot-not-admin", chatId, detail: health.note ?? "Bot ist nicht mehr Admin in der Gruppe" };
+  if (health && health.memberOk === false) {
+    return { ok: false, status: "bot-not-member", chatId, detail: health.note ?? "Bot ist kein Mitglied mehr in der Gruppe" };
   }
   return { ok: true, status: "confirmed-healthy", chatId, detail: `Gruppe ${chatId}` };
 }

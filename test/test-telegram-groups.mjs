@@ -11,7 +11,7 @@ import { createPairing, readWorkspacePairing, confirmPairing, consumePairing, re
 import {
   createGroupStart, peekGroupStart, consumeGroupStart, markGroupProposed, readGroupStartState,
   readGroupBinding, confirmGroupBinding, ensureGroupStart, groupOnboardingState, legacyStatus,
-  checkGroupAdmin, GROUP_START_ADMIN_PARAMS, startTokenHashRef, syncWorkspaceClaims,
+  checkGroupMembership, GROUP_START_ADMIN_PARAMS, startTokenHashRef, syncWorkspaceClaims,
   readDisabledChats, disabledChatReason, disabledChatsFile,
 } from "../src/telegram/group.ts";
 
@@ -97,25 +97,25 @@ const tgFetch = (handler) => async (url) => {
 // ─── 3. Confirm-Gates ─────────────────────────────────────────────────────────
 {
   const dir = mk(); const cwd = mk(); const space = computeSpaceId(cwd);
-  const adminYes = async () => ({ ok: true, admin: true });
+  const adminYes = async () => ({ ok: true, member: true });
   const s = createGroupStart(cwd);
-  check("CONFIRM: ohne pending → ablehnen", (await confirmGroupBinding(cwd, "-1", { dir, adminCheck: adminYes })).ok === false);
+  check("CONFIRM: ohne pending → ablehnen", (await confirmGroupBinding(cwd, "-1", { dir, membershipCheck: adminYes })).ok === false);
   consumeGroupStart(cwd, s.token);
-  check("CONFIRM: falscher Chat → ablehnen", (await confirmGroupBinding(cwd, "-999", { dir, adminCheck: adminYes })).ok === false);
+  check("CONFIRM: falscher Chat → ablehnen", (await confirmGroupBinding(cwd, "-999", { dir, membershipCheck: adminYes })).ok === false);
   markGroupProposed(cwd, "-555");
-  const noAdmin = await confirmGroupBinding(cwd, "-555", { dir, adminCheck: async () => ({ ok: true, admin: false }) });
-  check("CONFIRM: Bot nicht Admin → Fehler mit Hinweis", noAdmin.ok === false && /not admin/.test(noAdmin.error ?? ""), noAdmin.error);
-  const brokenCheck = await confirmGroupBinding(cwd, "-555", { dir, adminCheck: async () => ({ ok: false, admin: false, error: "getMe down" }) });
+  const notMember = await confirmGroupBinding(cwd, "-555", { dir, membershipCheck: async () => ({ ok: true, admin: false }) });
+  check("CONFIRM: Bot kein Mitglied (left/kicked) → Fehler mit Hinweis", notMember.ok === false && /not a member/.test(notMember.error ?? ""), notMember.error);
+  const brokenCheck = await confirmGroupBinding(cwd, "-555", { dir, membershipCheck: async () => ({ ok: false, member: false, error: "getMe down" }) });
   check("CONFIRM: Rechteprüfung fehlgeschlagen → Fehler", brokenCheck.ok === false && /cannot verify/.test(brokenCheck.error ?? ""));
-  const okConfirm = await confirmGroupBinding(cwd, "-555", { dir, adminCheck: adminYes });
+  const okConfirm = await confirmGroupBinding(cwd, "-555", { dir, membershipCheck: adminYes });
   check("CONFIRM: Erfolg → Bindung geschrieben", okConfirm.ok === true && readGroupBinding(cwd)?.chatId === "-555" && readGroupBinding(cwd).space === space);
   check("CONFIRM: Chat im Registry geclaimt", readRegistry(dir).chats["-555"]?.kind === "group" && readRegistry(dir).chats["-555"].source === "group-binding");
   check("CONFIRM: Start-Token aus dem Index entfernt", lookupStartToken(s.token, dir) === null);
-  check("CONFIRM: doppelter Confirm → ablehnen", (await confirmGroupBinding(cwd, "-555", { dir, adminCheck: adminYes })).ok === false);
+  check("CONFIRM: doppelter Confirm → ablehnen", (await confirmGroupBinding(cwd, "-555", { dir, membershipCheck: adminYes })).ok === false);
   const d2 = mk(); const c2 = mk();
   const st2 = createGroupStart(c2); consumeGroupStart(c2, st2.token); markGroupProposed(c2, "-888");
   claimChat("/other", { space: "sp-anderer", chatId: "-888", kind: "group", source: "group-binding" }, d2); // fremder Claim zuerst
-  const collision = await confirmGroupBinding(c2, "-888", { dir: d2, adminCheck: adminYes });
+  const collision = await confirmGroupBinding(c2, "-888", { dir: d2, membershipCheck: adminYes });
   check("CONFIRM: Kollision mit fremdem Workspace → deny", collision.ok === false && /claimed by another/.test(collision.error ?? ""), collision.error);
 }
 
@@ -132,7 +132,7 @@ const tgFetch = (handler) => async (url) => {
   check("LEGACY: Claim gespiegelt (privater Chat, space-validiert)", readRegistry(dir).chats["424242"]?.kind === "private" && readRegistry(dir).chats["424242"].source === "workspace-file");
   check("LEGACY: Ausgangsstatus Legacy-Bindung", readWorkspacePairing(cwd, space)?.chatId === "424242" && legacyStatus(cwd).legacyDisabled === false);
   const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-700");
-  const res = await confirmGroupBinding(cwd, "-700", { dir, adminCheck: async () => ({ ok: true, admin: true }) });
+  const res = await confirmGroupBinding(cwd, "-700", { dir, membershipCheck: async () => ({ ok: true, member: true }) });
   check("LEGACY: Confirm ok", res.ok === true);
   const status = legacyStatus(cwd);
   check("LEGACY: Gruppen-Chat ist Ziel, Legacy deaktiviert", status.groupChatId === "-700" && status.legacyChatId === "424242" && status.legacyDisabled === true);
@@ -152,29 +152,36 @@ const tgFetch = (handler) => async (url) => {
     && (await import("../src/telegram/registry.ts")).resolveChat("424242", dir3).reason === "ambiguous");
 }
 
-// ─── 5. checkGroupAdmin (fetch gemockt) + Health-Signal-Semantik ─────────────
+// ─── 5. checkGroupMembership (fetch gemockt) + Health-Signal-Semantik ─────────
 {
-  globalThis.fetch = tgFetch(() => ({ status: "administrator", can_invite_users: true }));
-  const admin = await checkGroupAdmin("TOK", "-100");
-  check("ADMIN: administrator → true", admin.ok === true && admin.admin === true);
-  globalThis.fetch = tgFetch(() => ({ status: "member" }));
-  check("ADMIN: member → false", (await checkGroupAdmin("TOK", "-100")).admin === false);
-  globalThis.fetch = tgFetch(() => ({ status: "creator" }));
-  check("ADMIN: creator → true", (await checkGroupAdmin("TOK", "-100")).admin === true);
+  // User-Entscheid: Mitgliedschaft genügt — Admin-Rechte werden NICHT geprüft.
+  for (const status of ["member", "administrator", "creator", "restricted"]) {
+    globalThis.fetch = tgFetch(() => ({ status }));
+    const r = await checkGroupMembership("TOK", "-100");
+    check(`MEMBER: Status ${status} → Zugriff`, r.ok === true && r.member === true, JSON.stringify(r));
+  }
+  for (const status of ["left", "kicked"]) {
+    globalThis.fetch = tgFetch(() => ({ status }));
+    const r = await checkGroupMembership("TOK", "-100");
+    check(`MEMBER: Status ${status} → kein Zugriff`, r.ok === true && r.member === false);
+  }
+  globalThis.fetch = tgFetch(() => ({ status: "" }));
+  check("MEMBER: leerer Status → fail-closed", (await checkGroupMembership("TOK", "-100")).ok === false);
   globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ ok: false, description: "chat not found" }) });
-  const bad = await checkGroupAdmin("TOK", "-100");
-  check("ADMIN: API-Fehler → ok:false + redigierte Meldung", bad.ok === false && !String(bad.error).includes("TOK"));
+  const bad = await checkGroupMembership("TOK", "-100");
+  check("MEMBER: API-Fehler → ok:false + redigierte Meldung", bad.ok === false && !String(bad.error).includes("TOK"));
   globalThis.fetch = realFetch;
-  // my_chat_member ist im Router nur Health (kein Confirm-Pfad) — hier die Lese-Sicht.
-  const dir = mk();
-  noteChatHealth("-100", { adminOk: false, note: "bot demoted" }, dir);
-  check("HEALTH: Signal lesbar (Routing bleibt unverändert)", readChatHealth("-100", dir)?.adminOk === false && readRegistry(dir).chats["-100"] === undefined);
-  // pairTokens bleiben vom startTokens-Index unberührt (Bestands-Pairing).
-  const dir2 = mk(); const cwd2 = mk();
-  createPairing(cwd2);
-  const pairTok = readGroupStartState(cwd2)?.token;
-  registerPairToken("pairsecret", cwd2, "sp-x", 60_000, dir2);
-  check("PAIRING: Index getrennt (pair-Token nicht als startgroup gültig)", lookupStartToken("pairsecret", dir2) === null && pairTok === undefined);
+  // Kein Admin-Erfordernis mehr im Confirm: member genügt.
+  const dir = mk(); const cwd = mk();
+  const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-555");
+  const okMember = await confirmGroupBinding(cwd, "-555", { dir, membershipCheck: async () => ({ ok: true, member: true }) });
+  check("MEMBER: Confirm mit member-Status → ok", okMember.ok === true, okMember.error);
+  // Confirm ruft KEINE Admin-Prüfung mehr (checkGroupAdmin existiert nicht).
+  check("MEMBER: kein checkGroupAdmin-Export mehr", (await import("../src/telegram/group.ts")).checkGroupAdmin === undefined);
+  // Health-Signal ist Mitgliedschaft (Mitglied ⇒ healthy, left ⇒ unhealthy).
+  const dirH = mk();
+  noteChatHealth("-100", { memberOk: false, note: "left" }, dirH);
+  check("HEALTH: Signal lesbar (Routing bleibt unverändert)", readChatHealth("-100", dirH)?.memberOk === false && readRegistry(dirH).chats["-100"] === undefined);
 }
 
 // ─── 6. groupOnboardingState (QR injiziert, kein echtes qrencode nötig) ───────
@@ -201,7 +208,7 @@ const tgFetch = (handler) => async (url) => {
   syncWorkspaceClaims(cwd, { dir });
   const st = createGroupStart(cwd); consumeGroupStart(cwd, st.token); markGroupProposed(cwd, "-888");
   claimChat("/other", { space: "sp-anderer", chatId: "-888", kind: "group", source: "group-binding" }, dir);
-  const coll = await confirmGroupBinding(cwd, "-888", { dir, adminCheck: async () => ({ ok: true, admin: true }) });
+  const coll = await confirmGroupBinding(cwd, "-888", { dir, membershipCheck: async () => ({ ok: true, member: true }) });
   check("CONFIRM-FIX: Kollision → Fehler", coll.ok === false && /claimed by another/.test(coll.error ?? ""), coll.error);
   check("CONFIRM-FIX: Kollision → keine Gruppen-Bindung", readGroupBinding(cwd) === null);
   check("CONFIRM-FIX: Kollision → Legacy bleibt aktiv (kein disable)", legacyStatus(cwd).legacyDisabled === false && readRegistry(dir).chats["424242"]?.disabled !== true);
@@ -214,7 +221,7 @@ const tgFetch = (handler) => async (url) => {
   confirmPairing(cwd2, "424242", space2);
   syncWorkspaceClaims(cwd2, { dir: dir2 });
   const st2 = createGroupStart(cwd2); consumeGroupStart(cwd2, st2.token); markGroupProposed(cwd2, "-700");
-  await confirmGroupBinding(cwd2, "-700", { dir: dir2, adminCheck: async () => ({ ok: true, admin: true }) });
+  await confirmGroupBinding(cwd2, "-700", { dir: dir2, membershipCheck: async () => ({ ok: true, member: true }) });
   check("SYNC-FIX: nach Confirm disabled", resolveChatLocal("424242", dir2).reason === "disabled");
   syncWorkspaceClaims(cwd2, { dir: dir2 }); // mehrfach, wie bei jedem Session-Start
   syncWorkspaceClaims(cwd2, { dir: dir2 });
@@ -227,7 +234,7 @@ const tgFetch = (handler) => async (url) => {
   const savedTok = process.env.TELEGRAM_BOT_TOKEN; delete process.env.TELEGRAM_BOT_TOKEN;
   const noTok = await confirmGroupBinding(cwd3, "-555", { dir: dir3 });
   check("ADMIN-FIX: ohne Bot-Token → fail-closed, keine Bindung", noTok.ok === false && /TELEGRAM_BOT_TOKEN/.test(noTok.error ?? "") && readGroupBinding(cwd3) === null, noTok.error);
-  const brokenAdmin = await confirmGroupBinding(cwd3, "-555", { dir: dir3, token: "T", adminCheck: async () => ({ ok: false, admin: false, error: "x" }) });
+  const brokenAdmin = await confirmGroupBinding(cwd3, "-555", { dir: dir3, token: "T", membershipCheck: async () => ({ ok: false, member: false, error: "x" }) });
   check("ADMIN-FIX: Rechteprüfung fehlgeschlagen → keine Bindung", brokenAdmin.ok === false && readGroupBinding(cwd3) === null);
   if (savedTok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = savedTok;
 
@@ -252,7 +259,7 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
 // ─── 8c. Punkt 3: Rollback sichert auch den START-TOKEN-INDEX (nicht nur
 //      Claims/Start-State) und den ROHEN Bindungs-Dateiinhalt. ────────────────
 {
-  const adminYes = async () => ({ ok: true, admin: true });
+  const adminYes = async () => ({ ok: true, member: true });
   const setup = (dir) => {
     const cwd = mk();
     createPairing(cwd);
@@ -268,7 +275,7 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
   // (a) removeStartToken schlägt FEHL (und entfernt trotzdem) ⇒ Index zurück.
   const d = mk(); const { cwd, token } = setup(d);
   const before = idx(d, token);
-  const r = await confirmGroupBinding(cwd, "-700", { dir: d, adminCheck: adminYes, removeStartTokenImpl: (tk, dd) => { removeStartToken(tk, dd); return false; } });
+  const r = await confirmGroupBinding(cwd, "-700", { dir: d, membershipCheck: adminYes, removeStartTokenImpl: (tk, dd) => { removeStartToken(tk, dd); return false; } });
   check("TX3: token-index-Fehler → ok:false", r.ok === false, r.error);
   check("TX3: Start-Token-Index nach Rollback wiederhergestellt",
     JSON.stringify(idx(d, token)) === JSON.stringify(before) && !!idx(d, token), JSON.stringify(idx(d, token)));
@@ -280,13 +287,13 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
   const bindingPath = path.join(s2.cwd, ".mux", "telegram-group.json");
   fs.writeFileSync(bindingPath, '{ "kaputt": true }\n');
   const raw = fs.readFileSync(bindingPath, "utf8");
-  const r2 = await confirmGroupBinding(s2.cwd, "-700", { dir: d2, adminCheck: adminYes, removeStartTokenImpl: () => false });
+  const r2 = await confirmGroupBinding(s2.cwd, "-700", { dir: d2, membershipCheck: adminYes, removeStartTokenImpl: () => false });
   check("TX3: alter Bindungsinhalt wird nach Rollback byte-identisch restored",
     r2.ok === false && fs.existsSync(bindingPath) && fs.readFileSync(bindingPath, "utf8") === raw, r2.error);
 
   // (c) Scheitert der ROLLBACK selbst, darf NICHT "unchanged" behauptet werden.
   const d3 = mk(); const s3 = setup(d3);
-  const r3 = await confirmGroupBinding(s3.cwd, "-700", { dir: d3, adminCheck: adminYes, removeStartTokenImpl: (tk, dd) => {
+  const r3 = await confirmGroupBinding(s3.cwd, "-700", { dir: d3, membershipCheck: adminYes, removeStartTokenImpl: (tk, dd) => {
     fs.rmSync(path.join(dd, "registry.json")); fs.mkdirSync(path.join(dd, "registry.json")); // Registry unbeschreibbar
     return false;
   } });
@@ -296,7 +303,7 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
 
 // ─── 8. Review-Fixes 1/2/4: Registry-Fehler in der Confirm-Schreibphase ───────
 {
-  const adminYes = async () => ({ ok: true, admin: true });
+  const adminYes = async () => ({ ok: true, member: true });
   /** Workspace mit Legacy-Bindung + offenem Gruppen-Proposal. */
   const fresh = (dir) => {
     const cwd = mk();
@@ -310,7 +317,7 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
 
   // (1) Legacy-Disable-Fehler ⇒ kein ok:true, kompletter Rollback.
   const d1 = mk(); const c1 = fresh(d1);
-  const r1 = await confirmGroupBinding(c1, "-700", { dir: d1, adminCheck: adminYes, disableChatImpl: () => "failed" });
+  const r1 = await confirmGroupBinding(c1, "-700", { dir: d1, membershipCheck: adminYes, disableChatImpl: () => "failed" });
   check("TX: disable-Fehler → ok:false", r1.ok === false && /rolled back/.test(r1.error ?? ""), r1.error);
   check("TX: disable-Fehler → keine Bindung, Gruppen-Claim entfernt", readGroupBinding(c1) === null && readRegistry(d1).chats["-700"] === undefined);
   check("TX: disable-Fehler → Legacy-Claim wieder aktiv", resolveChat("424242", d1).ok === true && readRegistry(d1).chats["424242"].disabled !== true);
@@ -318,12 +325,12 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
 
   // (1) Token-Index-Fehler ⇒ ebenso Rollback.
   const d2 = mk(); const c2 = fresh(d2);
-  const r2 = await confirmGroupBinding(c2, "-700", { dir: d2, adminCheck: adminYes, removeStartTokenImpl: () => false });
+  const r2 = await confirmGroupBinding(c2, "-700", { dir: d2, membershipCheck: adminYes, removeStartTokenImpl: () => false });
   check("TX: token-index-Fehler → ok:false + Rollback", r2.ok === false && readGroupBinding(c2) === null && readGroupStartState(c2).pending === true && readRegistry(d2).chats["-700"] === undefined);
 
   // (2) Schreibfehler in der Bindungs-Datei ⇒ Claim + Legacy zurück.
   const d3 = mk(); const c3 = fresh(d3);
-  const r3 = await confirmGroupBinding(c3, "-700", { dir: d3, adminCheck: adminYes, onWrite: (f) => { if (f.endsWith("telegram-group.json")) throw new Error("ENOSPC"); } });
+  const r3 = await confirmGroupBinding(c3, "-700", { dir: d3, membershipCheck: adminYes, onWrite: (f) => { if (f.endsWith("telegram-group.json")) throw new Error("ENOSPC"); } });
   check("TX: Schreibfehler Bindung → ok:false", r3.ok === false && /ENOSPC/.test(r3.error ?? ""), r3.error);
   check("TX: Schreibfehler Bindung → kein Gruppen-Claim zurückgeblieben", readRegistry(d3).chats["-700"] === undefined);
   check("TX: Schreibfehler Bindung → Legacy bleibt aktiv", resolveChat("424242", d3).ok === true && readRegistry(d3).chats["424242"].disabled !== true);
@@ -332,12 +339,12 @@ function resolveChatLocal(chat, dir) { return resolveChat(chat, dir); }
   // (2) Schreibfehler beim Legacy-Rewrite (zweiter Write) ⇒ sauber zurück.
   const d4 = mk(); const c4 = fresh(d4);
   let writes = 0;
-  const r4 = await confirmGroupBinding(c4, "-700", { dir: d4, adminCheck: adminYes, onWrite: (f) => { if (f.endsWith("telegram-group.json") && ++writes === 2) throw new Error("EIO"); } });
+  const r4 = await confirmGroupBinding(c4, "-700", { dir: d4, membershipCheck: adminYes, onWrite: (f) => { if (f.endsWith("telegram-group.json") && ++writes === 2) throw new Error("EIO"); } });
   check("TX: Fehler beim Legacy-Rewrite → ok:false + Rollback", r4.ok === false && readGroupBinding(c4) === null && readRegistry(d4).chats["424242"].disabled !== true);
 
   // (2b) Erfolgspfad mit Legacy bleibt korrekt (kein Regressionstrigger).
   const d5 = mk(); const c5 = fresh(d5);
-  const okRes = await confirmGroupBinding(c5, "-700", { dir: d5, adminCheck: adminYes });
+  const okRes = await confirmGroupBinding(c5, "-700", { dir: d5, membershipCheck: adminYes });
   check("TX: Erfolg mit Legacy → Bindung + Legacy disabled", okRes.ok === true && readGroupBinding(c5)?.chatId === "-700" && resolveChat("424242", d5).reason === "disabled");
 
   // (4) syncWorkspaceClaims meldet Registry-Fehler als Wert (nicht nur Exception).

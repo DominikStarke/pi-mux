@@ -90,8 +90,8 @@ const dir = mkDir();
     return lookupStartToken("abc", d2) === null;
   })());
   check("TOKEN: Health-Signal schreiben/lesen", (() => {
-    noteChatHealth("-500", { adminOk: false, note: "left" }, d);
-    return readChatHealth("-500", d)?.adminOk === false && readChatHealth("-500", d).note === "left";
+    noteChatHealth("-500", { memberOk: false, note: "left" }, d);
+    return readChatHealth("-500", d)?.memberOk === false && readChatHealth("-500", d).note === "left";
   })());
 }
 

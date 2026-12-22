@@ -13,7 +13,7 @@
  *   3. Der Router erkennt `/start <token>` über den globalen Token-Hash-Index
  *      (startTokens) und schlägt dem Owner-Workspace die Gruppe vor.
  *   4. `telegram_group_confirm(chat_id)` prüft pending + chatId + Space +
- *      Bot-Adminrechte und schreibt die Gruppen-Bindung
+ *      Bot-Mitgliedschaft und schreibt die Gruppen-Bindung
  *      (`<cwd>/.mux/telegram-group.json`).
  *   5. Ab dann gilt: nur dieser Chat wird beliefert; die bisherige Legacy-
  *      Bindung dieses Workspaces (globaler privater Chat) wird AUSDRÜCKLICH
@@ -21,7 +21,7 @@
  *      Bindung), damit kein Weiterlaufen in den globalen Chat passiert.
  *
  * `my_chat_member`-Updates sind bewusst NUR ein Health-Signal (Bot hinzugefügt
- * / entfernt / Admin entzogen) und niemals eine Bestätigungsquelle.
+ * / entfernt) und niemals eine Bestätigungsquelle.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -184,18 +184,25 @@ export function readGroupBinding(cwd: string, space?: string): GroupBinding | nu
   return doc as GroupBinding;
 }
 
-/** Bot-Adminrechte in einem Chat prüfen (getMe + getChatMember). */
-export async function checkGroupAdmin(token: string, chatId: string): Promise<{ ok: boolean; admin: boolean; error?: string }> {
+/**
+ * Bot-MITGLIEDSCHAFT in einem Chat prüfen (getMe + getChatMember).
+ * User-Entscheid: Admin-Rechte sind NICHT erforderlich — jeder Status außer
+ * `left`/`kicked` (member, administrator, creator, …) gilt als Zugriff.
+ * API-Fehler sind fail-closed (kein Confirm auf Verdacht), ein leerer Status
+ * zählt ebenfalls als nicht prüfbar.
+ */
+export async function checkGroupMembership(token: string, chatId: string): Promise<{ ok: boolean; member: boolean; error?: string }> {
   try {
     const me = await tgApi(token, "getMe");
     const botId = me?.ok ? me?.result?.id : null;
-    if (!botId) return { ok: false, admin: false, error: String(me?.error ?? "getMe fehlgeschlagen") };
+    if (!botId) return { ok: false, member: false, error: String(me?.error ?? "getMe fehlgeschlagen") };
     const r = await tgApi(token, "getChatMember", { chat_id: chatId, user_id: botId });
-    if (!r?.ok) return { ok: false, admin: false, error: String(r?.error ?? "getChatMember fehlgeschlagen") };
+    if (!r?.ok) return { ok: false, member: false, error: String(r?.error ?? "getChatMember fehlgeschlagen") };
     const status = String(r?.result?.status ?? "");
-    return { ok: true, admin: status === "creator" || status === "administrator" };
+    if (!status) return { ok: false, member: false, error: "getChatMember lieferte keinen Status" };
+    return { ok: true, member: status !== "left" && status !== "kicked" };
   } catch (e: any) {
-    return { ok: false, admin: false, error: String(e?.message ?? e) };
+    return { ok: false, member: false, error: String(e?.message ?? e) };
   }
 }
 
@@ -203,13 +210,14 @@ export type ConfirmResult = { ok: boolean; error?: string };
 
 /**
  * Gruppen-Bindung bestätigen. Prüft: pending + chatId + Space (aus cwd
- * berechnet) + Bot-Adminrechte. Erfolg schreibt die Bindung, claimt den Chat im
+ * berechnet) + Bot-MITGLIEDSCHAFT (Admin-Rechte nicht erforderlich). Erfolg
+ * schreibt die Bindung, claimt den Chat im
  * Registry (Kollision ⇒ deny) und DEAKTIVIERT die bisherige Legacy-Bindung
  * dieses Workspaces (inbound + outbound).
  */
 export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   token?: string;
-  adminCheck?: (token: string, chatId: string) => Promise<{ ok: boolean; admin: boolean; error?: string }>;
+  membershipCheck?: (token: string, chatId: string) => Promise<{ ok: boolean; member: boolean; error?: string }>;
   space?: string;
   dir?: string;
   /** Test-Seams (Review): Schreibfehler injizieren + Registry-Nebeneffekte. */
@@ -228,14 +236,14 @@ export async function confirmGroupBinding(cwd: string, chatId: unknown, opts: {
   const bindingFile = groupBindingFile(cwd);
   const startFile = groupStartFile(cwd);
   if (readGroupBinding(cwd, space)) return { ok: false, error: "group already confirmed for this workspace" };
-  // Admin-/Rechteprüfung ist PFlicht: ohne Bot-Token kann sie nicht laufen ⇒
-  // fail-closed (kein Bestätigen auf Verdacht).
+  // Die Mitgliedschaftsprüfung ist Pflicht: ohne Bot-Token kann sie nicht laufen
+  // ⇒ fail-closed (kein Bestätigen auf Verdacht).
   const botToken = opts.token ?? process.env.TELEGRAM_BOT_TOKEN;
-  if (!botToken) return { ok: false, error: "TELEGRAM_BOT_TOKEN fehlt — Bot-Rechte können nicht geprüft werden (fail-closed)" };
-  const adminCheck = opts.adminCheck ?? ((t: string, c: string) => checkGroupAdmin(t, c));
-  const admin = await adminCheck(botToken, chat);
-  if (!admin.ok) return { ok: false, error: `cannot verify bot rights: ${admin.error}` };
-  if (!admin.admin) return { ok: false, error: "bot is not admin/creator in that chat — add it as admin first" };
+  if (!botToken) return { ok: false, error: "TELEGRAM_BOT_TOKEN fehlt — Bot-Mitgliedschaft kann nicht geprüft werden (fail-closed)" };
+  const membershipCheck = opts.membershipCheck ?? ((t: string, c: string) => checkGroupMembership(t, c));
+  const membership = await membershipCheck(botToken, chat);
+  if (!membership.ok) return { ok: false, error: `cannot verify bot membership: ${membership.error}` };
+  if (!membership.member) return { ok: false, error: "bot is not a member of that chat (left/kicked) — add it to the group first" };
 
   // Snapshots für den transaktionalen Rollback (Review-Punkt 2 + Punkt 3):
   // Claims, ROHER Bindungs-Dateiinhalt (auch bei ungültiger/alte Datei),

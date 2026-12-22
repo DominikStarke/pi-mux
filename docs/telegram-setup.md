@@ -164,21 +164,24 @@ Gruppe**. Der Bot wird von allen Workspaces geteilt; ein **einziger** Router
 pollt und verteilt pro `chat_id` an den richtigen Workspace
 ([spec-telegram-groups.md](spec-telegram-groups.md)).
 
-1. Private Gruppe anlegen, Bot als **Admin** hinzufügen
-   (Rechte: Einladen, Nachrichten löschen — der Start-Group-Link fragt beides ab).
+1. Private Gruppe anlegen und den Bot als **Mitglied** hinzufügen — Admin-Rechte
+   sind nicht erforderlich. Damit der Bot alle Nachrichten sieht, muss die
+   Gruppen-**Privacy-Mode** deaktiviert sein (alternativ Bot als Admin); das ist
+   separate Gruppen-Konfiguration, kein Teil der Bestätigung.
 2. Pi-Session mit `TELEGRAM_POLL=1` starten (`/new` oder `/reload`): die Session
    zeigt Link **und QR** (`https://t.me/<bot>?startgroup=<token>&admin=…`, 10 min
    gültig, einmalig benutzbar).
 3. Link öffnen/QR scannen → **Gruppe auswählen** → in der Gruppe entsteht
    `/start@<bot> <token>` (kein `/startgroup@…`-Befehl).
 4. In der Session bestätigen: `telegram_group_confirm("<chat_id>")` — geprüft
-   werden Proposal, Chat-ID, Workspace-Space und die Bot-Adminrechte.
+   werden Proposal, Chat-ID, Workspace-Space und die Bot-**Mitgliedschaft**
+   (jeder Status außer left/kicked; Admin-Rechte nicht erforderlich).
 5. Danach: Nachrichten und Replies nur in dieser Gruppe. Die bisherige globale
    Chat-Bindung dieses Workspaces ist deaktiviert (inbound und outbound);
    `TELEGRAM_CHAT_ID` wird ignoriert, ein fehlgeschlagener Gruppen-Versand fällt
    **nicht** auf den globalen Chat zurück.
 6. Bei jedem `/new`/`/reload` wird die Bindung geprüft (Router lebt, Bot noch
-   Admin, Claim gültig) — Fehler erscheinen als Warnung.
+   Mitglied, Claim gültig) — Fehler erscheinen als Warnung.
 
 **Rollback auf den privaten Chat-Flow:** `TELEGRAM_GROUP_MODE=0` — dann läuft
 das private Auto-Pairing wie bisher und das Gruppen-Onboarding entfällt.

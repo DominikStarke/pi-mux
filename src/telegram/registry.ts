@@ -51,7 +51,7 @@ export type ChatClaim = {
   updatedAt: string;
 };
 export type TokenEntry = { space: string; cwd: string; expiresAt: number };
-export type HealthEntry = { chatId: string; adminOk: boolean; note?: string; at: string };
+export type HealthEntry = { chatId: string; memberOk: boolean; note?: string; at: string };
 
 export type Registry = {
   version: number;
@@ -261,12 +261,12 @@ export function resolveChat(chatId: unknown, dir = defaultRegistryDir()): ChatRe
 }
 
 /** Health-Signal (my_chat_member): Bot-Status im Chat — NIE Routing-Quelle. */
-export function noteChatHealth(chatId: unknown, info: { adminOk: boolean; note?: string }, dir = defaultRegistryDir()): void {
+export function noteChatHealth(chatId: unknown, info: { memberOk: boolean; note?: string }, dir = defaultRegistryDir()): void {
   const chat = String(chatId ?? "").trim();
   if (!chat) return;
   try {
     mutateRegistry(dir, (reg) => {
-      reg.health[chat] = { chatId: chat, adminOk: !!info.adminOk, ...(info.note ? { note: String(info.note) } : {}), at: new Date().toISOString() };
+      reg.health[chat] = { chatId: chat, memberOk: !!info.memberOk, ...(info.note ? { note: String(info.note) } : {}), at: new Date().toISOString() };
     });
   } catch { /* Health ist best effort */ }
 }

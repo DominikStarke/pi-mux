@@ -167,7 +167,7 @@ const msg = (uid, chatId, text, extra = {}) => ({
   ]);
   const r = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: f, serverUrl: "http://x", offset: 0 });
   check("HEALTH: my_chat_member erzeugt keinen Frame", r.delivered === 0 && ingresses.length === 0);
-  check("HEALTH: Admin-Status notiert, Verlassen als unhealthy", (() => { noteChatHealth("-100", { adminOk: false }); return true; })());
+  check("HEALTH: Admin-Status notiert, Verlassen als unhealthy", (() => { noteChatHealth("-100", { memberOk: false }); return true; })());
   const r2 = await pollRoutedUpdates({ token: "TOK", dir, fetchImpl: mockFetch([]).f, serverUrl: "http://x", offset: 40 });
   check("HEALTH: Offset trotzdem weitergezogen", r.ok === true && readCentralOffset(dir) === 53);
   void r2;
@@ -219,9 +219,9 @@ const msg = (uid, chatId, text, extra = {}) => ({
   fs.writeFileSync(path.join(dir, "router-state.json"), JSON.stringify({ pid: 999999, lastPollAt: new Date().toISOString() }));
   check("HEALTH-CHECK: toter Pid → router-dead", checkGroupHealth(cwd, { dir, pidAlive: () => false }).status === "router-dead");
   fs.writeFileSync(path.join(dir, "router-state.json"), JSON.stringify({ pid: process.pid, lastPollAt: new Date().toISOString() }));
-  noteChatHealth("-1", { adminOk: false, note: "bot demoted" }, dir);
-  check("HEALTH-CHECK: Bot nicht mehr Admin → bot-not-admin", checkGroupHealth(cwd, { dir }).status === "bot-not-admin");
-  noteChatHealth("-1", { adminOk: true }, dir);
+  noteChatHealth("-1", { memberOk: false, note: "bot demoted" }, dir);
+  check("HEALTH-CHECK: Bot nicht mehr Admin → bot-not-member", checkGroupHealth(cwd, { dir }).status === "bot-not-member");
+  noteChatHealth("-1", { memberOk: true }, dir);
   check("HEALTH-CHECK: Admin zurück → healthy", checkGroupHealth(cwd, { dir }).status === "confirmed-healthy");
   // Legacy-Bindung allein gilt NIEMALS als gesund (kein Fallback).
   const cwd2 = mk("rtr-h2");

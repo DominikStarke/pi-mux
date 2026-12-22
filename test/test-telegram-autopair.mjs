@@ -219,8 +219,8 @@ const botUser = async () => "mybot";
   const pendingMsg = buildGroupChatMessage({ kind: "pending", chatId: "-700" });
   check("GRP: pending → eigener Hinweis (nicht 'ready for link/QR')", pendingMsg?.details.pending === true && pendingMsg.details.link === undefined && /proposal received/.test(pendingMsg.content) && !/onboarding ready/.test(pendingMsg.content));
   const order = groupChatRenderData(msgA, true).lines.join(" | ");
-  check("GRP: expanded nennt die Reihenfolge (Link/QR → Gruppe wählen → Bot als Admin → confirm)",
-    /Link öffnen/.test(order) && order.indexOf("auswählen") < order.indexOf("Admin-Rechten") && order.indexOf("Admin-Rechten") < order.indexOf("telegram_group_confirm"), order);
+  check("GRP: expanded nennt die Reihenfolge (Link/QR → Gruppe wählen → Bot als Mitglied → confirm)",
+    /Link öffnen/.test(order) && order.indexOf("auswählen") < order.indexOf("als Mitglied hinzufügen") && order.indexOf("als Mitglied hinzufügen") < order.indexOf("telegram_group_confirm"), order);
   check("GRP: confirmed/hidden → keine Nachricht", buildGroupChatMessage({ kind: "confirmed", chatId: "-1" }) === null && buildGroupChatMessage({ kind: "hidden" }) === null);
   const tokenOnly = buildGroupChatMessage({ kind: "token-only", token: "abcd", expiresAt: 1 });
   check("GRP: token-only → Token in details", tokenOnly?.details.isTokenOnly === true && !/abcd/.test(tokenOnly.content));

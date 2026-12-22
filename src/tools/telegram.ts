@@ -280,8 +280,10 @@ export default function registerTelegramTools(pi: ExtensionAPI, Type?: any): voi
     label: "Telegram Group Confirm",
     description:
       "Confirm the Telegram group that opened the workspace startgroup link (mandatory). " +
-      "Checks the pending proposal, the chat id, this workspace's space and the bot's admin rights, then binds the group — " +
-      "the legacy global chat of this workspace is disabled afterwards (inbound and outbound).",
+      "Checks the pending proposal, the chat id, this workspace's space and that the bot IS A MEMBER of the group " +
+      "(admin rights are NOT required), then binds the group — " +
+      "the legacy global chat of this workspace is disabled afterwards (inbound and outbound). " +
+      "Receiving every message additionally needs Telegram privacy mode off (or the bot as admin) — separate setting.",
     promptSnippet: "Confirm a Telegram group for this workspace (binds the group)",
     parameters: Type?.Object({
       chat_id: Type.String({ description: "The group chat id from the group proposal" }),
