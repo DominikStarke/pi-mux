@@ -17,7 +17,7 @@ import {
   inboundFrameText, redactSecret, tokenHash,
 } from "../src/telegram/shared.ts";
 import { pollTelegramUpdates } from "../src/telegram/poller.ts";
-import { ensurePoller, assumeOwnership } from "../src/telegram/runtime.ts";
+import { ensurePoller, assumeOwnership, routerStartupDecision } from "../src/telegram/runtime.ts";
 import { acquireLock, refreshLockIfOwner, readLock } from "../src/telegram/lock.ts";
 
 
@@ -238,7 +238,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("LOCK: stale (Pid tot) → Takeover", t.acquired === true);
 }
 
-// ─── G. ensurePoller: Opt-in-Gate, already, globale Token-Lock-Diagnose ───────
+// ─── G. ensurePoller: Router-Ownership (ein Consumer pro Token) ───────────────
 {
   const cwd = mkCwd();
   const lockDir = mkCwd();
@@ -247,34 +247,43 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   delete process.env.TELEGRAM_POLL;
   check("ENSURE: ohne Opt-in → ok:false", ensurePoller(cwd, { lockDir }).ok === false);
   process.env.TELEGRAM_POLL = "1";
-  // Lokaler Lock von „lebendem" fremdem Poller gehalten → already (kein Spawn).
-  fs.mkdirSync(path.join(cwd, ".mux"), { recursive: true });
-  fs.writeFileSync(path.join(cwd, ".mux/telegram-poller.lock"), JSON.stringify({ pid: 12345, ts: Date.now(), cwd }));
-  check("ENSURE: lebender fremder Holder → already", ensurePoller(cwd, { lockDir, pidAlive: () => true }).already === true);
-  fs.rmSync(path.join(cwd, ".mux/telegram-poller.lock"));
-  // Globaler Lock: fremder lebender Holder ANDERER cwd → klare Diagnose.
-  const glob = path.join(lockDir, `${tokenHash("TESTTOKEN")}.lock`);
-  fs.writeFileSync(glob, JSON.stringify({ pid: 54321, ts: Date.now(), cwd: "/other/workspace" }));
-  const res = ensurePoller(cwd, { lockDir, pidAlive: (p) => p === 54321 });
-  check("ENSURE: fremder Workspace hält Token → Fehlerdiagnose", res.ok === false && /Workspace/.test(res.error ?? ""));
-  check("ENSURE: eigener lokaler Lock bei Diagnose freigegeben", !fs.existsSync(path.join(cwd, ".mux/telegram-poller.lock")));
-  // same-cwd: global von fremdem lebendem Holder gehalten + local missing →
-  // already UND eigenen lokalen Lock wieder freigeben (Child behält Ownership).
+  const glob = (t) => path.join(lockDir, `${tokenHash(t)}.lock`);
+
+  // 1) Lebender LEGACY-Holder (alter Workspace-Poller) → Router startet NICHT.
+  fs.writeFileSync(glob("TESTTOKEN"), JSON.stringify({ pid: 54321, ts: Date.now(), cwd: "/other/workspace", role: "poller" }));
+  const legacyRes = ensurePoller(cwd, { lockDir, pidAlive: (p) => p === 54321 });
+  check("ENSURE: frischer Legacy-Poller → Verweigerung mit Migrationsdiagnose",
+    legacyRes.ok === false && /Legacy/.test(legacyRes.error ?? "") && /neu starten/.test(legacyRes.error ?? ""), legacyRes.error);
+  check("ENSURE: Legacy-Verweigerung legt keinen Router-Spawn an", !fs.existsSync(path.join(cwd, ".mux", "telegram-poller.lock")));
+
+  // 2) Alter (Pid toter) Legacy-Holder → Router startet und meldt die M1-Quelle.
+  let spawnEnv = null;
+  const res2 = ensurePoller(cwd, { lockDir, pidAlive: () => false, spawnImpl: (_c, _a, o) => { spawnEnv = o?.env; return { on() {}, unref() {} }; } });
+  check("ENSURE: toter Legacy-Holder → Router gespawnt", res2.ok === true && res2.spawned === true && res2.migrated === true);
+  check("ENSURE: Router-Mode + Legacy-cwd an den Child übergeben", spawnEnv?.MUX_TG_MODE === "router" && spawnEnv.MUX_TG_LEGACY_CWD === "/other/workspace");
+  check("ENSURE: globaler Lock trägt role router", JSON.parse(fs.readFileSync(glob("TESTTOKEN"), "utf8")).role === "router");
+  check("ENSURE: Workspace in der Registry (space + routeTo)", (() => {
+    const reg = JSON.parse(fs.readFileSync(path.join(lockDir, "registry.json"), "utf8"));
+    const entry = Object.values(reg.workspaces)[0];
+    return entry?.cwd === path.resolve(cwd) && !!entry.routeTo;
+  })());
+
+  // 3) Lebender Router ANDERER Workspace, gleicher Token → already (kein zweiter Consumer).
   const cwd2 = mkCwd();
-  fs.mkdirSync(path.join(cwd2, ".mux"), { recursive: true });
-  process.env.TELEGRAM_BOT_TOKEN = "TESTTOKEN2";
-  fs.writeFileSync(path.join(lockDir, `${tokenHash("TESTTOKEN2")}.lock`), JSON.stringify({ pid: 424242, ts: Date.now(), cwd: path.resolve(cwd2), role: "starter" }));
-  const res2 = ensurePoller(cwd2, { lockDir, pidAlive: () => true });
-  check("ENSURE: same-cwd global held + local missing → already", res2.ok === true && res2.already === true);
-  check("ENSURE: same-cwd → eigener lokaler Lock freigegeben", !fs.existsSync(path.join(cwd2, ".mux/telegram-poller.lock")));
-  // Spawn-Fehler → BEIDE Locks aufgeräumt.
+  const res3 = ensurePoller(cwd2, { lockDir, token: "TESTTOKEN", pidAlive: () => true, spawnImpl: () => { throw new Error("darf nicht laufen"); } });
+  check("ENSURE: Router von anderem Workspace lebt → already, kein Spawn", res3.ok === true && res3.already === true);
+  check("ENSURE: bereits registrierter Workspace wird nachgeführt", (() => {
+    const reg = JSON.parse(fs.readFileSync(path.join(lockDir, "registry.json"), "utf8"));
+    return Object.values(reg.workspaces).some((w) => w.cwd === path.resolve(cwd2));
+  })());
+
+  // 4) Spawn-Fehler → globaler Lock wieder frei.
   const cwd3 = mkCwd();
-  process.env.TELEGRAM_BOT_TOKEN = "TESTTOKEN3";
-  const res3 = ensurePoller(cwd3, { lockDir, spawnImpl: () => { throw new Error("boom"); } });
-  check("ENSURE: spawn failure → ok:false", res3.ok === false);
-  check("ENSURE: spawn failure → beide Locks aufgeräumt",
-    !fs.existsSync(path.join(cwd3, ".mux/telegram-poller.lock")) && !fs.existsSync(path.join(lockDir, `${tokenHash("TESTTOKEN3")}.lock`)));
-  // assumeOwnership: Handoff NUR bei ausdrücklich als starter markiertem Lock.
+  const res4 = ensurePoller(cwd3, { lockDir, token: "TESTTOKEN3", spawnImpl: () => { throw new Error("boom"); } });
+  check("ENSURE: spawn failure → ok:false", res4.ok === false);
+  check("ENSURE: spawn failure → Router-Lock aufgeräumt", !fs.existsSync(glob("TESTTOKEN3")));
+
+  // 5) assumeOwnership: Handoff NUR bei ausdrücklich als starter markiertem Lock.
   const cwd4 = mkCwd();
   const sleeper = spawn("sleep", ["5"]);
   process.chdir(cwd4);
@@ -290,6 +299,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   process.chdir(REPO);
   if (saved.poll === undefined) delete process.env.TELEGRAM_POLL; else process.env.TELEGRAM_POLL = saved.poll;
   if (saved.tok === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = saved.tok;
+}
+
+// ─── G2. routerStartupDecision: M1 übernehmen, M2 fail-closed ────────────────
+{
+  const lockDir = mkCwd();
+  const legacyWs = mkCwd();
+  fs.mkdirSync(path.join(legacyWs, ".mux"), { recursive: true });
+  fs.writeFileSync(path.join(legacyWs, ".mux/telegram-offset.json"), JSON.stringify({ offset: 555 }));
+  const m1 = routerStartupDecision({ dir: lockDir, legacyCwd: legacyWs });
+  check("ROUTER-START: M1 übernimmt den Legacy-Holder-Offset exakt", m1.ok === true && m1.offset === 555 && m1.source === "legacy-holder");
+  const m2 = routerStartupDecision({ dir: mkCwd(), legacyCwd: null });
+  check("ROUTER-START: M2 ohne Holder/Entscheidung → fail-closed", m2.ok === false && m2.reason === "migration-required");
+  const m3 = routerStartupDecision({ dir: lockDir, legacyCwd: legacyWs, migrationMode: "replay" });
+  check("ROUTER-START: explizite Entscheidung hat Vorrang (replay → 0)", m3.ok === true && m3.offset === 0);
+  const bad = routerStartupDecision({ dir: mkCwd(), migrationMode: "unsinn" });
+  check("ROUTER-START: unbekannter Modus → bleibt fail-closed", bad.ok === false);
 }
 
 // ─── I. ingress: echtes server.ts — Routing/Offline/Fehler/Family/Ambiguity ───

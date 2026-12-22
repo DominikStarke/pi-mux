@@ -3,12 +3,15 @@
  * Standalone-start (mainLoop). Der Poll-CORE (pollTelegramUpdates) liegt in
  * poller.ts und bleibt bewusst klein; diese Datei importiert ihn.
  *
- * Ownership-Begründung (docs/spec-telegram.md): ensureServer() nutzt einen
- * GLOBALEN Host/Port (Default 9417) und übernimmt einen bereits gesunden Server
- * — der Server ist daher NICHT zuverlässig pro Workspace. Der Poller lebt deshalb
- * EIGENSTÄNDIG: lokaler Lock pro Workspace (atomar, O_EXCL) + globaler Lock pro
- * Token-Hash (ein Poller pro Bot-Token — fremder lebender Holder ⇒ klare
- * Diagnose statt stillen Wettstreits um getUpdates).
+ * Ownership (docs/spec-telegram-groups.md): DER RUNTER ist ein Singleton pro
+ * Bot-Token — Ownership liegt ausschließlich im GLOBALEN Lock
+ * `~/.mux/telegram/<token-hash>.lock` mit `role:"router"`. Es gibt bewusst KEINEN
+ * zweiten (lokalen) Exklusions-Lock: sonst konsumierten zwei Consumer parallel.
+ * Ein frischer LEGACY-Holder (`role:"poller"`/`"starter"`, Pid lebt) ⇒ der Router
+ * startet NICHT und meldet die Migrationsdiagnose; ein alter (Pid tot) Holder
+ * liefert sein cwd für die Offset-Übernahme (M1).
+ * `MUX_TG_MODE=legacy-poller` bleibt als Rollback-Pfad erhalten (alter
+ * Workspace-Poller mit lokalem Lock).
  *
  * Lauffähig direkt: `node src/telegram/runtime.ts` (Node built-ins + type stripping).
  */
@@ -22,6 +25,10 @@ import { resolveNodeBin } from "../message/config.ts";
 import { redactSecret, tokenHash, globalLockDir } from "./shared.ts";
 import { acquireLock, refreshLockIfOwner, readLock, pidAlive, type LockData } from "./lock.ts";
 import { pollTelegramUpdates } from "./poller.ts";
+import { pollRoutedUpdates } from "./router.ts";
+import { computeSpaceId } from "../message/session.ts";
+import { registerWorkspace, writeRouterState, decideStartOffset, applyOffsetMigration, OFFSET_SKIP_BACKLOG } from "./registry.ts";
+import { syncWorkspaceClaims } from "./group.ts";
 
 const RUNTIME_TS = path.join(path.dirname(fileURLToPath(import.meta.url)), "runtime.ts");
 
@@ -43,61 +50,96 @@ function releaseIfOwned(file: string): void {
 
 // ─── ensurePoller (Starter: Locks atomar gewinnen, Child detached starten) ────
 
+export type EnsureResult = { ok: boolean; spawned?: boolean; already?: boolean; error?: string; migrated?: boolean };
+
+/** Lock-Holder lesen (Diagnose: legacy vs. router). */
+function readHolder(file: string): LockData | null {
+  return readLock(file);
+}
+
+/**
+ * Shared Router für diesen Workspace sicherstellen: Workspace in der Registry
+ * registrieren (Claims aus den Workspace-Dateien spiegeln) und den Router-Prozess
+ * detached starten — Ownership ausschließlich über den globalen Token-Lock.
+ */
 export function ensurePoller(cwd: string, opts?: {
   pidAlive?: (p: number) => boolean;
   lockDir?: string;
   token?: string;
   spawnImpl?: (cmd: string, args: string[], o: any) => any;
-}): { ok: boolean; spawned?: boolean; already?: boolean; error?: string } {
+  routeTo?: string;
+  space?: string;
+  registerImpl?: (cwd: string, info: any, dir: string) => boolean;
+  claimSyncImpl?: (cwd: string, o: any) => unknown;
+}): EnsureResult {
   const token = opts?.token ?? process.env.TELEGRAM_BOT_TOKEN;
   const alive = opts?.pidAlive ?? pidAlive;
   const lockDir = opts?.lockDir ?? globalLockDir();
   const spawnImpl = opts?.spawnImpl ?? spawn;
+  const routeTo = opts?.routeTo || process.env.TELEGRAM_ROUTE_TO || "orchestrator";
+  const resolved = path.resolve(cwd);
+  const space = opts?.space ?? computeSpaceId(resolved);
   if (!token) return { ok: false, error: "TELEGRAM_BOT_TOKEN fehlt" };
   if (process.env.TELEGRAM_POLL !== "1") return { ok: false, error: "TELEGRAM_POLL!=1 (explizites Opt-in fehlt)" };
 
-  const resolved = path.resolve(cwd);
-  const self: LockData = { pid: process.pid, ts: Date.now(), cwd: resolved, role: "starter" };
+  const globFile = globalLockFile(token, lockDir);
+  const holder = readHolder(globFile);
 
-  // 1) Lokaler Lock (Workspace) — atomar; Rate-Konflikt verliert dieser Starter.
-  const local = acquireLock(localLockFile(cwd), self, alive);
-  if (!local.acquired) {
-    return { ok: true, already: true }; // lebender Holder im selben Workspace
+  // 0) Legacy-Poller (alter Workspace-Modus) darf NICHT parallel konsumieren.
+  if (holder && alive(Number(holder.pid)) && holder.role !== "router") {
+    return {
+      ok: false,
+      error: `Legacy-Workspace-Poller läuft bereits (pid ${holder.pid} in ${holder.cwd ?? "?"}) — der Shared Router startet nicht parallel. ` +
+             `Bitte die Pi-Sessions mit TELEGRAM_POLL=1 neu starten (der alte Poller stirbt mit) oder MUX_TG_MODE=legacy-poller bewusst nutzen.`,
+    };
   }
+  // Alter (Pid toter) Holder ⇒ sein cwd ist die M1-Offset-Quelle.
+  const legacyCwd = holder && !alive(Number(holder.pid)) ? String(holder.cwd ?? "") : "";
 
-  // 2) Globaler Lock (Token-Hash). Bei ALLEM Fehlerpfad den frisch gewonnenen
-  //    lokalen Lock wieder freigeben — sonst verlöre ein bestehender Child
-  //    seinen Local-Lock (orphan), auch im same-cwd-Fall.
-  const glob = acquireLock(globalLockFile(token, lockDir), self, alive);
+  // 1) Registry: diesen Workspace veröffentlichen + Claims aus Workspace-Dateien.
+  const register = opts?.registerImpl ?? registerWorkspace;
+  const claimSync = opts?.claimSyncImpl ?? syncWorkspaceClaims;
+  register(resolved, { space, routeTo, tokenHash: tokenHash(token), pid: process.pid }, lockDir);
+  try { claimSync(resolved, { dir: lockDir, space }); } catch { /* Claims sind best effort */ }
+
+  const self: LockData = { pid: process.pid, ts: Date.now(), cwd: resolved, role: "router" };
+  const glob = acquireLock(globFile, self, alive);
   if (!glob.acquired) {
-    releaseIfOwned(localLockFile(cwd));
-    const holder = glob.holder;
-    if (holder && String(holder.cwd ?? "") !== resolved) {
-      return { ok: false, error: `Bot-Token wird bereits von Workspace ${holder.cwd ?? "?"} (pid ${holder.pid}) gepollt — ein Poller pro Token; anderen Workspace stoppen oder eigenen Token nutzen` };
+    const h = glob.holder;
+    if (h && String(h.cwd ?? "") !== resolved && h.role === "router") {
+      // Gleicher Token, anderer Workspace: das ist der Normalfall — der lebende
+      // Router bedient alle registrierten Workspaces (kein zweiter Consumer nötig).
+      return { ok: true, already: true };
     }
-    return { ok: true, already: true }; // gleicher Workspace (Rate-Konflikt) — Holder entscheidet
+    if (h && String(h.cwd ?? "") !== resolved) {
+      return { ok: false, error: `Bot-Token wird von ${h.cwd ?? "?"} (pid ${h.pid}) gehalten — Router-Start verweigert (kein paralleler Consumer).` };
+    }
+    return { ok: true, already: true }; // gleicher Workspace — Holder entscheidet
   }
 
-  // 3) Poller detached starten (Log: .mux/telegram-poller.log). Der Child
-  //    übernimmt die Ownership per Handoff (nur bei role:"starter") und prüft
-  //    sie vor jedem Refresh. Spawn-Fehler räumt BEIDE Locks auf.
-  const logDir = path.join(cwd, ".mux");
+  // 2) Router detached starten (Log: .mux/telegram-poller.log, wie bisher).
+  const logDir = path.join(resolved, ".mux");
   fs.mkdirSync(logDir, { recursive: true });
   const logFile = path.join(logDir, "telegram-poller.log");
   const out = fs.openSync(logFile, "a");
   try {
     const child = spawnImpl(resolveNodeBin(), [RUNTIME_TS], {
       detached: true, stdio: ["ignore", out, out],
-      env: { ...process.env, MUX_PORT: String(process.env.MUX_PORT || 9417) },
-      cwd,
+      env: {
+        ...process.env,
+        MUX_PORT: String(process.env.MUX_PORT || 9417),
+        MUX_TG_MODE: "router",
+        MUX_TG_SPACE: space,
+        ...(legacyCwd ? { MUX_TG_LEGACY_CWD: legacyCwd } : {}),
+      },
+      cwd: resolved,
     });
-    child.on?.("error", (e: any) => { try { fs.appendFileSync(logFile, `[spawn] ERROR: ${e.message}\n`); } catch {} });
+    child.on?.("error", (e: any) => { try { fs.appendFileSync(logFile, `[tg-router] ERROR: ${e.message}\n`); } catch {} });
     child.unref?.();
-    return { ok: true, spawned: true };
+    return { ok: true, spawned: true, migrated: !!legacyCwd };
   } catch (e: any) {
-    try { fs.appendFileSync(logFile, `[spawn] THREW: ${e?.message || e}\n`); } catch {}
-    releaseIfOwned(localLockFile(cwd));
-    releaseIfOwned(globalLockFile(token, lockDir));
+    try { fs.appendFileSync(logFile, `[tg-router] THREW: ${e?.message || e}\n`); } catch {}
+    try { if (glob.acquired) fs.unlinkSync(globFile); } catch { /* schon weg */ }
     return { ok: false, error: `spawn failed: ${e?.message || e}` };
   } finally {
     try { fs.closeSync(out); } catch {}
@@ -131,21 +173,84 @@ export function assumeOwnership(file: string): boolean {
 
 // ─── Standalone-runtime: Ownership übernehmen + Poll-Schleife ─────────────────
 
-export async function mainLoop(): Promise<void> {
+/**
+ * Start-Entscheidung des Routers (PURE, testbar): wendet eine explizite
+ * Migrationsentscheidung aus der Umgebung an und liefert den Start-Offset —
+ * fail-closed (`ok:false`), wenn weder Legacy-Holder noch Entscheidung
+ * bekannt sind. NIE automatisch max() über Workspace-Offsets.
+ */
+export function routerStartupDecision(opts: {
+  dir?: string;
+  legacyCwd?: string | null;
+  migrationMode?: string | null;
+} = {}): ReturnType<typeof decideStartOffset> {
+  const dir = opts.dir ?? globalLockDir();
+  const mode = String(opts.migrationMode ?? "").trim();
+  if (mode) applyOffsetMigration(mode, { dir, legacyCwd: opts.legacyCwd ?? null });
+  return decideStartOffset({ dir, legacyCwd: opts.legacyCwd ?? null });
+}
+
+/** Router-Loop: Ownership übernehmen, Offset-Entscheidung, dann pollRoutedUpdates.
+ *  Fail-closed bei fehlender Migrationsentscheidung: KEIN getUpdates, aber
+ *  Diagnosis in router-state.json + Log (Wiederholung pro Iteration). */
+async function routerLoop(): Promise<void> {
+  const cwd = process.cwd();
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const lockDir = process.env.MUX_TELEGRAM_LOCK_DIR?.trim() || undefined;
+  if (!token) { console.error("[tg-router] ohne Token beenden"); process.exit(1); }
+  const glob = globalLockFile(token, lockDir);
+  if (!assumeOwnership(glob)) {
+    console.error("[tg-router] Lock-Ownership verloren (fremder Holder) — beende");
+    process.exit(1);
+  }
+  const log = (s: string) => { try { console.log(`[tg-router] ${s}`); } catch {} };
+
+  const legacyCwd = process.env.MUX_TG_LEGACY_CWD?.trim() || null;
+
+  let backoff = 2_000;
+  for (;;) {
+    if (!refreshLockIfOwner(glob, process.pid, { role: "router" })) {
+      console.error("[tg-router] Lock-Ownership während des Betriebs verloren — beende");
+      process.exit(1);
+    }
+    const decision = routerStartupDecision({ dir: lockDir ?? globalLockDir(), legacyCwd, migrationMode: process.env.TELEGRAM_OFFSET_MIGRATION });
+    if (!decision.ok) {
+      const detail = `Offset-Migration nötig: kein aktiver Legacy-Holder und keine explizite Entscheidung. ` +
+        `Kandidaten: ${decision.candidates.map((c) => `${c.cwd}=${c.offset ?? "-"}`).join(", ") || "(keine)"} — ` +
+        `entscheide explizit mit TELEGRAM_OFFSET_MIGRATION=skip-backlog|replay (kein automatischer max()).`;
+      writeRouterState({ pid: process.pid, mode: "router", blocked: "offset-migration-required", lastError: detail }, lockDir ?? globalLockDir());
+      log(detail);
+      await new Promise((res) => setTimeout(res, Math.max(backoff, 30_000)));
+      continue;
+    }
+    if (decision.offset === OFFSET_SKIP_BACKLOG) {
+      writeRouterState({ pid: process.pid, mode: "router", mode2: "skip-backlog", lastPollAt: new Date().toISOString() }, lockDir ?? globalLockDir());
+    }
+    const r = await pollRoutedUpdates({ token, dir: lockDir ?? globalLockDir(), offset: decision.offset });
+    writeRouterState({ pid: process.pid, mode: "router", lastPollAt: new Date().toISOString(), lastOffset: r.nextOffset, ...(r.error ? { lastError: r.error } : {}) }, lockDir ?? globalLockDir());
+    if (!r.ok) {
+      log(`poll error: ${r.error} — backoff ${backoff}ms`);
+      await new Promise((res) => setTimeout(res, backoff));
+      backoff = Math.min(backoff * 2, 60_000);
+      continue;
+    }
+    backoff = 2_000;
+    if (r.delivered > 0) log(`delivered ${r.delivered} (nextOffset ${r.nextOffset})`);
+  }
+}
+
+/** Rollback-Pfad: alter Workspace-Poller (pro Workspace, lokaler Lock). */
+async function legacyPollerLoop(): Promise<void> {
   const cwd = process.cwd();
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) { console.error("[tg-poller] ohne Token beenden"); process.exit(1); }
-
-  // Ownership VOR der ersten Iteration übernehmen; verliert → sofort Exit.
   if (!assumeOwnership(localLockFile(cwd)) || !assumeOwnership(globalLockFile(token))) {
     console.error("[tg-poller] Lock-Ownership verloren (fremder Holder) — beende");
     process.exit(1);
   }
-
   const log = (s: string) => { try { console.log(`[tg-poller] ${s}`); } catch {} };
   let backoff = 2_000;
   for (;;) {
-    // Refresh NUR als Owner; Ownership-Verlust ⇒ Exit (kein dauerhaftes Konkurren).
     if (!refreshLockIfOwner(localLockFile(cwd), process.pid, { role: "poller" })
       || !refreshLockIfOwner(globalLockFile(token), process.pid, { role: "poller" })) {
       console.error("[tg-poller] Lock-Ownership während des Betriebs verloren — beende");
@@ -163,5 +268,10 @@ export async function mainLoop(): Promise<void> {
   }
 }
 
+export async function mainLoop(): Promise<void> {
+  if ((process.env.MUX_TG_MODE || "router") === "legacy-poller") return legacyPollerLoop();
+  return routerLoop();
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(RUNTIME_TS);
-if (isMain) mainLoop().catch((e) => { console.error(`[tg-poller] fatal: ${e?.message || e}`); process.exit(1); });
+if (isMain) mainLoop().catch((e) => { console.error(`[tg-router] fatal: ${e?.message || e}`); process.exit(1); });
