@@ -10,6 +10,7 @@ export default function (pi: ExtensionAPI) {
   // though the loader loads the key correctly later. (Bug found: a
   // web_research agent without BRAVE in the shell env → the tool was missing
   // even though mux.env existed.)
+  const braveKey = process.env.BRAVE_API_KEY?.trim();
   // web_fetch needs no key (Jina Reader is free), so it is always registered.
   // web_search needs a Brave key; without one the tool is simply absent.
   if (braveKey) pi.registerTool({
