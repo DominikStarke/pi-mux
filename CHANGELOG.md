@@ -6,6 +6,15 @@ Notable changes to this project (pi-mux + swarm_ctl). Format follows
 Older history (swarm-v1 era, German) lived in the removed archive.
 
 ## [Unreleased]
+### Added — Orchestrator template seeding
+- `<repo>/agents/orchestrator.yaml` is now treated as a **template**: on
+  `session_start` a bare relative `MUX_AGENT=orchestrator[.yaml]` copies it
+  byte-identically to `<cwd>/.mux/agents/orchestrator.yaml` **once**, so the
+  workspace can adapt its own orchestrator definition. Existing local files are
+  never overwritten, `<cwd>/agents/orchestrator.yaml` still blocks the seeding,
+  and any error falls back silently to the global definition (`session_start`
+  never fails). See `docs/spec-define-agent.md`.
+
 ### Added — Telegram group unbind (offboarding)
 - `telegram_group_unbind` removes a workspace's group binding: the registry
   claim is **disabled** (reason `unbound`) plus a disabled tombstone in

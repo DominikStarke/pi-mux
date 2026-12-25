@@ -97,6 +97,28 @@ explicit note that the agent is NOT started.
 The closest level wins, so a definition just written is never shadowed by a
 same-named runtime def. Absolute `MUX_AGENT` values bypass the search.
 
+## Template seeding (orchestrator)
+
+`<repo>/agents/orchestrator.yaml` is a **template**: in a workspace the
+definition should be loaded from the local `<cwd>/.mux/agents/orchestrator.yaml`
+so it can be adapted there. `seedLocalOrchestratorDef(cwd, rawAgent)` (called
+once in `session_start`, before the resolution) does that copy:
+
+- **Scope**: only a bare relative `MUX_AGENT` whose basename (without an
+  optional `.yaml`) is `orchestrator` (case-insensitive). Absolute paths and
+  paths with a directory part are never seeded.
+- **Condition**: no seeding when `<cwd>/agents/orchestrator.yaml` (the project
+def, which keeps winning) or `<cwd>/.mux/agents/orchestrator.yaml` already
+  exists — copying only makes sense when the resolution would otherwise fall
+  back to a global source (`$MUX_AGENT_DIR` or `<repo>/agents`).
+- **Copy**: byte-identical, once, never overwriting, no-clobber atomic (temp
+  file next to the target + `link(2)`; an exclusive copy is the fallback when
+  hard links are unavailable). A concurrent seeder wins and this call is a
+  no-op. Any other error is silent → the global definition is used as before.
+- **Afterwards**: `.mux/agents/orchestrator.yaml` wins over the global
+  fallback, so the workspace owns its prompt. `session_start` never fails
+  because of seeding; at most one `ctx.ui.notify(..., "info")` per actual copy.
+
 ## Release gate
 
 Registration is unconditional (like the other pi-mux tools); **which** agent may
@@ -106,5 +128,6 @@ lists `define_agent`. Worker defs are deliberately unchanged.
 ## Implementation
 
 `src/message/define-agent.ts` (pure fs/path functions + thin registration),
-parser/resolver in `src/agent-def.ts`, wired in `src/index.ts`. Tests:
-`test/test-define-agent.mjs` (`node test/test-define-agent.mjs`).
+parser/resolver/seeder in `src/agent-def.ts`, wired in `src/index.ts`. Tests:
+`test/test-define-agent.mjs` (`node test/test-define-agent.mjs`) and
+`test/test-agent-def-seed.mjs` (`node test/test-agent-def-seed.mjs`).

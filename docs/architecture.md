@@ -11,7 +11,7 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | `message.ts` | Compatibility barrel: re-exports the public client API unchanged (phase-1 modularisation) |
 | `message/*.ts` | Client implementation: `config` (port/node bin), `session` (registry/identity), `rooms`, `server-boot` (ensureServer), `client` (HTTP), `receive` (SSE/ingest), `format`, `context` (B3 inlining), `tools` (tool/command registration) — typebox-free → standalone testable |
 | `server.ts` | Communication server (Node built-ins only; `node server.ts` runs directly) |
-| `agent-def.ts` | Minimal YAML parser for agent definitions (no dependencies, standalone testable; quoted scalars top-level + list items roundtrip) and `resolveAgentDefPath` (`<cwd>/agents` → `.mux/agents` → global) |
+| `agent-def.ts` | Minimal YAML parser for agent definitions (no dependencies, standalone testable; quoted scalars top-level + list items roundtrip), `resolveAgentDefPath` (`<cwd>/agents` → `.mux/agents` → global) and `seedLocalOrchestratorDef` (copies the global orchestrator template into `<cwd>/.mux/agents/` once, never overwrites) |
 | `status.ts` | Status presence in `<cwd>/.mux/status.json` (idle/busy + short task line) |
 | `context-usage.ts` | Context usage helpers (pure functions): `readContextUsage(ctx)` reads pi's `ctx.getContextUsage()` (validation, no own estimation), `isStaleUsage` (>15 min), `formatContextUsage(meta, stale?)` → the `[ctx …]` display for list_agents — older values stay visible as the last known value with `· stale` (`CONTEXT_USAGE_STALE_MARKER`); never throws |
 | `handoffs.ts` | Handoff notes per task in `<cwd>/.mux/handoffs/<task>.md` (pure fs/path functions) |
@@ -25,6 +25,7 @@ Internal design — for contributors / anyone debugging. End-user guide: the
 | `secrets.ts` | Loads `~/.pi/agent/mux.env` (KEY=VALUE) into `process.env`; the real environment always wins |
 | `test/test-message.mjs` | Standalone smoke test (repo-root `test/`): `node test/test-message.mjs` (Node ≥ 23.6); own test server; port via `MUX_TEST_PORT` |
 | `test/test-define-agent.mjs` | Standalone tests for `define_agent`: byte determinism, idempotency, list order, name/thinking validation, quoting roundtrip, prompt block, search precedence, start command, orchestrator-only release |
+| `test/test-agent-def-seed.mjs` | Standalone tests for template seeding: copy + local resolution, never overwriting, `<cwd>/agents` blocking, scope limits, byte-identical copy, missing template, idempotency, `$MUX_AGENT_DIR` |
 | `test/test-context-usage.mjs`, `test/test-telegram-integration.mjs` | Standalone tests for context usage and the poller integration (injected starter, no locks/children) |
 
 ## Flow
@@ -61,6 +62,19 @@ Internal design — for contributors / anyone debugging. End-user guide: the
    `tools:`, `rooms:`, `skills:`, `prompts:`, `mcp:`, `prompt: |`, `model:`,
    `thinking:`. Unknown fields are ignored; quoted scalars (top level and list
    items) are unquoted again, so the writer roundtrips exactly.
+
+   **Template seeding** (before the resolution, `seedLocalOrchestratorDef`):
+   `<repo>/agents/orchestrator.yaml` is a template. When `MUX_AGENT` is a bare
+   relative name for `orchestrator` (case-insensitive basename, no directory
+   part) and neither `<cwd>/agents/orchestrator.yaml` nor
+   `<cwd>/.mux/agents/orchestrator.yaml` exists, the global template is copied
+   byte-identically to `<cwd>/.mux/agents/orchestrator.yaml` — once, never
+   overwriting, no-clobber atomic (temp file + `link(2)`, exclusive copy as a
+   fallback). Afterwards `.mux/agents` wins over the global fallback, so the
+   workspace can adapt its own orchestrator prompt. Any error is silent and the
+   global definition is used as before; `session_start` never fails because of
+   it. Other names, absolute paths and paths with directories are never seeded.
+   One `ctx.ui.notify(..., "info")` per actual copy.
 7. **Agent creation** (`define_agent`, `message/define-agent.ts`):
    `"create an agent for X"` → the orchestrator calls the tool with the YAML
    fields → the tool writes `<cwd>/agents/<name>.yaml` **deterministically**

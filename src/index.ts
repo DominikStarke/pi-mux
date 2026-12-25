@@ -17,7 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Type } from "typebox";
 import { Box, Text } from "@earendil-works/pi-tui";
-import { loadAgentDef, resolveAgentDefPath, resolveSkillPath, resolvePromptPath, resolveMcpConfigs, THINKING_LEVELS, type AgentDef } from "./agent-def.ts";
+import { loadAgentDef, resolveAgentDefPath, seedLocalOrchestratorDef, resolveSkillPath, resolvePromptPath, resolveMcpConfigs, THINKING_LEVELS, type AgentDef } from "./agent-def.ts";
 import { loadMuxSecrets } from "./secrets.ts";
 import { statusUpsert, statusRemove } from "./status.ts";
 import { readContextUsage } from "./context-usage.ts";
@@ -195,6 +195,12 @@ export default function (pi: ExtensionAPI) {
     agentDef = null;
     agentDefSource = null;
     if (rawAgent) {
+      // Template seeding (orchestrator only): `<repo>/agents/orchestrator.yaml`
+      // is a template — copy it once into <cwd>/.mux/agents/ so the workspace
+      // can adapt it. Never overwrites, never throws; when nothing is copied the
+      // global definition is used exactly as before.
+      const seeded = seedLocalOrchestratorDef(cwd, rawAgent);
+      if (seeded) ctx.ui?.notify?.("mux: seeded local orchestrator definition from global template", "info");
       const defPath = resolveAgentDefPath(rawAgent, cwd);
       const loaded = defPath ? loadAgentDef(defPath) : null;
       if (loaded) { agentDef = loaded.def; agentDefSource = loaded.source; }
