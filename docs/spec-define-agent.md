@@ -104,9 +104,12 @@ definition should be loaded from the local `<cwd>/.mux/agents/orchestrator.yaml`
 so it can be adapted there. `seedLocalOrchestratorDef(cwd, rawAgent)` (called
 once in `session_start`, before the resolution) does that copy:
 
-- **Scope**: only a bare relative `MUX_AGENT` whose basename (without an
-  optional `.yaml`) is `orchestrator` (case-insensitive). Absolute paths and
-  paths with a directory part are never seeded.
+- **Scope**: `MUX_AGENT` must be exactly the canonical spelling `orchestrator`
+  or `orchestrator.yaml` — no other case (`Orchestrator`, `ORCHESTRATOR`), no
+  padding, no directory part, no absolute path. The seeding target is always the
+  canonical `.mux/agents/orchestrator.yaml`, so a differently spelled value
+  would produce a file `resolveAgentDefPath` never looks for; those keep the
+  pre-existing behaviour (no local definition).
 - **Condition**: no seeding when `<cwd>/agents/orchestrator.yaml` (the project
 def, which keeps winning) or `<cwd>/.mux/agents/orchestrator.yaml` already
   exists — copying only makes sense when the resolution would otherwise fall

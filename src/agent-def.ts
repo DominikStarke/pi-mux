@@ -193,10 +193,9 @@ export function resolveAgentDefPath(raw: string, cwd: string): string | null {
 /** Canonical (lowercase) stem of the orchestrator template that gets seeded. */
 export const ORCHESTRATOR_TEMPLATE = "orchestrator";
 
-/** Candidate file names for a bare agent name (with and without `.yaml`). */
-function defCandidates(raw: string): string[] {
-  const out = [`${ORCHESTRATOR_TEMPLATE}.yaml`, ORCHESTRATOR_TEMPLATE, raw, `${raw}.yaml`];
-  return [...new Set(out)];
+/** Canonical file names of the orchestrator template (with and without `.yaml`). */
+function defCandidates(): string[] {
+  return [`${ORCHESTRATOR_TEMPLATE}.yaml`, ORCHESTRATOR_TEMPLATE];
 }
 
 function isFile(p: string): boolean {
@@ -210,9 +209,13 @@ function isFile(p: string): boolean {
  * copies the global template to that location ONCE, before the definition is
  * resolved (see src/index.ts).
  *
- * Scope: only a bare RELATIVE MUX_AGENT value whose basename (without an
- * optional `.yaml`) is `orchestrator` (case-insensitive). Absolute paths and
- * paths with a directory part are never seeded.
+ * Scope: ONLY the canonical spelling — `MUX_AGENT` must be exactly
+ * `orchestrator` or `orchestrator.yaml`. Anything else (another case such as
+ * `Orchestrator`, another name, an absolute path, a path with a directory
+ * part) is never seeded: the target file is always the canonical
+ * `.mux/agents/orchestrator.yaml`, so a differently spelled MUX_AGENT would
+ * never find it on a case-sensitive filesystem (that stays pre-existing
+ * behaviour: no definition, `session_start` reports it honestly).
  *
  * No seeding when a project-local definition already exists — `<cwd>/agents/…`
  * keeps winning anyway, and `<cwd>/.mux/agents/…` is the seeding target. In
@@ -229,22 +232,21 @@ function isFile(p: string): boolean {
  */
 export function seedLocalOrchestratorDef(cwd: string, rawAgent: unknown): string | null {
   try {
-    const raw = String(rawAgent ?? "").trim();
-    if (!raw || !cwd) return null;
-    if (path.isAbsolute(raw)) return null;                          // explicit path → never seed
-    if (raw.includes("/") || raw.includes(path.sep)) return null;    // directory part → never seed
-    const base = path.basename(raw);
-    const stem = base.toLowerCase().endsWith(".yaml") ? base.slice(0, -".yaml".length) : base;
-    if (stem.toLowerCase() !== ORCHESTRATOR_TEMPLATE) return null;  // only the orchestrator template
+    // Canonical spelling only — anything else must not create a file the
+    // resolver would never look for. Deliberately NO trimming: resolveAgentDefPath
+    // uses the raw env value, so a padded name would never find the copy either.
+    const raw = String(rawAgent ?? "");
+    if (!cwd) return null;
+    if (!defCandidates().includes(raw)) return null;
 
     const target = path.join(cwd, ".mux", "agents", `${ORCHESTRATOR_TEMPLATE}.yaml`);
     // 1) A project-local definition exists → seeding would change nothing.
     for (const dir of [path.join(cwd, "agents"), path.join(cwd, ".mux", "agents")]) {
-      if (defCandidates(raw).some((n) => isFile(path.join(dir, n)))) return null;
+      if (defCandidates().some((n) => isFile(path.join(dir, n)))) return null;
     }
     // 2) Global source: $MUX_AGENT_DIR when set, otherwise <repo>/agents.
     const globalDir = process.env.MUX_AGENT_DIR?.trim() || REPO_AGENTS_DIR;
-    const src = defCandidates(raw).map((n) => path.join(globalDir, n)).find(isFile);
+    const src = defCandidates().map((n) => path.join(globalDir, n)).find(isFile);
     if (!src) return null;
 
     const dir = path.dirname(target);

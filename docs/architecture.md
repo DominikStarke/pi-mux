@@ -64,9 +64,11 @@ Internal design — for contributors / anyone debugging. End-user guide: the
    items) are unquoted again, so the writer roundtrips exactly.
 
    **Template seeding** (before the resolution, `seedLocalOrchestratorDef`):
-   `<repo>/agents/orchestrator.yaml` is a template. When `MUX_AGENT` is a bare
-   relative name for `orchestrator` (case-insensitive basename, no directory
-   part) and neither `<cwd>/agents/orchestrator.yaml` nor
+   `<repo>/agents/orchestrator.yaml` is a template. When `MUX_AGENT` is exactly
+   the canonical spelling `orchestrator` or `orchestrator.yaml` (no trimming, no
+   other case, no directory part, no absolute path — the target file is always
+   the canonical one, so anything else would be a file the resolver never looks
+   for) and neither `<cwd>/agents/orchestrator.yaml` nor
    `<cwd>/.mux/agents/orchestrator.yaml` exists, the global template is copied
    byte-identically to `<cwd>/.mux/agents/orchestrator.yaml` — once, never
    overwriting, no-clobber atomic (temp file + `link(2)`, exclusive copy as a

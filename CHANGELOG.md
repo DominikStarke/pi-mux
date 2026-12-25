@@ -8,7 +8,8 @@ Older history (swarm-v1 era, German) lived in the removed archive.
 ## [Unreleased]
 ### Added — Orchestrator template seeding
 - `<repo>/agents/orchestrator.yaml` is now treated as a **template**: on
-  `session_start` a bare relative `MUX_AGENT=orchestrator[.yaml]` copies it
+  `session_start` a canonical `MUX_AGENT=orchestrator` / `orchestrator.yaml`
+  copies it
   byte-identically to `<cwd>/.mux/agents/orchestrator.yaml` **once**, so the
   workspace can adapt its own orchestrator definition. Existing local files are
   never overwritten, `<cwd>/agents/orchestrator.yaml` still blocks the seeding,

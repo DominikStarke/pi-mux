@@ -68,30 +68,37 @@ const read = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return 
   check("SEED: <cwd>/agents blocks the seeding", seeded === null && !fs.existsSync(path.join(cwd, ".mux", "agents")));
 }
 
-// 4. Scope: only the orchestrator, only bare relative names.
+// 4. Scope: only the canonical spelling (orchestrator / orchestrator.yaml).
 {
   const { cwd, globalDir } = setup();
   fs.writeFileSync(path.join(globalDir, "worker.yaml"), "Name: worker\n");
   const cases = [
     ["worker", "another name"],
+    ["Orchestrator", "an upper-case spelling"],
+    ["ORCHESTRATOR", "an upper-case spelling"],
+    ["orchestratorYaml", "a typo"],
     ["sub/orchestrator", "a directory part"],
     ["./orchestrator", "a directory part (./)"],
     ["/abs/orchestrator.yaml", "an absolute path"],
     ["orchestrator.local", "a different extension"],
+    [" orchestrator ", "whitespace around a canonical name"],
   ];
   const out = withEnv(globalDir, () => cases.map(([raw]) => seedLocalOrchestratorDef(cwd, raw)));
-  check("SEED: no seeding outside the scope", out.every((r) => r === null), JSON.stringify(out));
+  check("SEED: no seeding outside the canonical scope", out.every((r) => r === null), JSON.stringify(out));
   check("SEED: nothing was written", !fs.existsSync(path.join(cwd, ".mux")));
 }
 
-// 5. `.yaml` suffix + case-insensitive basename are accepted.
+// 5. Both canonical spellings are accepted.
 {
   const { cwd, globalDir, target } = setup();
   const a = withEnv(globalDir, () => seedLocalOrchestratorDef(cwd, "orchestrator.yaml"));
-  check("SEED: an explicit .yaml name is seeded", a === target, String(a));
+  check("SEED: the canonical .yaml name is seeded", a === target, String(a));
   const cwd2 = fs.mkdtempSync(path.join(os.tmpdir(), "mux-seed-cwd2-"));
-  const b = withEnv(globalDir, () => seedLocalOrchestratorDef(cwd2, "ORCHESTRATOR"));
-  check("SEED: the basename is case-insensitive", b === path.join(cwd2, ".mux", "agents", "orchestrator.yaml"), String(b));
+  const b = withEnv(globalDir, () => seedLocalOrchestratorDef(cwd2, "orchestrator"));
+  check("SEED: the bare canonical name is seeded", b === path.join(cwd2, ".mux", "agents", "orchestrator.yaml"), String(b));
+  const cwd3 = fs.mkdtempSync(path.join(os.tmpdir(), "mux-seed-cwd3-"));
+  const c = withEnv(globalDir, () => seedLocalOrchestratorDef(cwd3, " Orchestrator "));
+  check("SEED: a differently cased name is NOT seeded", c === null, String(c));
 }
 
 // 6. Missing global source → no-op, and the global fallback stays available.
@@ -120,7 +127,7 @@ const read = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return 
 // 8. Never throws on junk input.
 {
   const { cwd, globalDir } = setup();
-  const junk = ["", "   ", undefined, null, 42, "/", "..", "../orchestrator", "a/b/orchestrator.yaml", ".yaml"];
+  const junk = ["", "   ", undefined, null, 42, "/", "..", "../orchestrator", "a/b/orchestrator.yaml", ".yaml", "orchestrator.yaml.bak"];
   const out = withEnv(globalDir, () => junk.map((v) => { try { return seedLocalOrchestratorDef(cwd, v); } catch (e) { return `THREW ${e}`; } }));
   check("SEED: junk input never throws and never seeds", out.every((r) => r === null), JSON.stringify(out));
 }
